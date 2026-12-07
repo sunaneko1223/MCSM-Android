@@ -137,8 +137,12 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
         }
     } catch (e: ApiException) {
         nav.replace(Route.Login(e.message ?: ""))
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: java.io.IOException) {
+        nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか確かめてください。(${e.javaClass.simpleName}: ${e.message ?: ""})"))
     } catch (e: Exception) {
-        nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか、同じ Wi-Fi か確かめてください。"))
+        nav.replace(Route.Login("うまくいきませんでした(${e.javaClass.simpleName}: ${e.message ?: ""})"))
     }
 }
 

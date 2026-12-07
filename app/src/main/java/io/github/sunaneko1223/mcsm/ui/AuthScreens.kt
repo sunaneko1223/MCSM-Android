@@ -184,7 +184,13 @@ fun WaitingScreen(code: String, kind: String) {
     LaunchedEffect(code) {
         while (true) {
             delay(2000)
-            val st = runCatching { McsmApp.instance.session.api!!.auth("GET", "/status").obj() }.getOrNull() ?: continue
+            val st = try {
+                McsmApp.instance.session.api!!.auth("GET", "/status").obj()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null // つながらなければ、次にまた聞く
+            } ?: continue
             when (st.s("state")) {
                 "pending" -> continue
                 "ok" -> { checkAuth(nav); return@LaunchedEffect }

@@ -46,17 +46,19 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
         return b
     }
 
-    /** つながるアドレスで送る(つながったアドレスを先頭に覚える)。 */
-    private suspend fun send(path: String, make: (Request.Builder) -> Request.Builder): Response = withContext(Dispatchers.IO) {
+    /** つながるアドレスで送って、答えを読む(つながったアドレスを先頭に覚える)。通信も読み込みも IO スレッドで。 */
+    private suspend fun send(path: String, make: (Request.Builder) -> Request.Builder): JsonElement = withContext(Dispatchers.IO) {
         var last: IOException? = null
         for (base in pc.urls) {
-            try {
-                val r = http.newCall(make(builder(base, path)).build()).execute()
-                remember(base, r)
-                return@withContext r
+            val r = try {
+                http.newCall(make(builder(base, path)).build()).execute()
             } catch (e: IOException) {
                 last = e
+                continue
             }
+            val el = parse(r) // 本文の途中で切れたら IOException → 呼んだ側で「つながりません」
+            withContext(Dispatchers.Main) { remember(base, r) }
+            return@withContext el
         }
         throw last ?: IOException("PC のアドレスがありません")
     }
@@ -91,17 +93,17 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
 
     // ---- ログイン ----
     suspend fun auth(method: String, path: String, b: JsonElement? = null): JsonElement =
-        parse(send("/web/api/auth$path") { if (method == "GET") it.get() else it.method(method, body(b)) })
+        send("/web/api/auth$path") { if (method == "GET") it.get() else it.method(method, body(b)) }
 
     // ---- PC の操作(Web版と同じ道。権限は PC が決める)----
-    suspend fun get(path: String): JsonElement = parse(send("/web/api/v1$path") { it.get() })
-    suspend fun post(path: String, b: JsonElement? = null): JsonElement = parse(send("/web/api/v1$path") { it.post(body(b)) })
-    suspend fun put(path: String, b: JsonElement? = null): JsonElement = parse(send("/web/api/v1$path") { it.put(body(b)) })
-    suspend fun delete(path: String): JsonElement = parse(send("/web/api/v1$path") { it.delete() })
+    suspend fun get(path: String): JsonElement = send("/web/api/v1$path") { it.get() }
+    suspend fun post(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.post(body(b)) }
+    suspend fun put(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.put(body(b)) }
+    suspend fun delete(path: String): JsonElement = send("/web/api/v1$path") { it.delete() }
 
     suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray): JsonElement {
         val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}"
-        return parse(send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) })
+        return send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) }
     }
 
     /** PC からのお知らせ(状態・ログ・プレイヤーなど)。閉じると止まる。 */
