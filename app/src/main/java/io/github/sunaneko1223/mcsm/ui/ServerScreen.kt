@@ -120,7 +120,7 @@ fun ServerScreen(name: String) {
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val reload = { tick++ }
+            val reload: () -> Unit = { tick++ }
             when (tab) {
                 Tab.DASH -> DashboardTab(srv, reload)
                 Tab.CONSOLE -> ConsoleTab(srv)

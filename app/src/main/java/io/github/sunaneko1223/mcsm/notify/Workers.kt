@@ -1,0 +1,135 @@
+package io.github.sunaneko1223.mcsm.notify
+
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import io.github.sunaneko1223.mcsm.McsmApp
+import io.github.sunaneko1223.mcsm.R
+import io.github.sunaneko1223.mcsm.data.Api
+import io.github.sunaneko1223.mcsm.data.ApiException
+import io.github.sunaneko1223.mcsm.data.JsonCodec
+import io.github.sunaneko1223.mcsm.data.a
+import io.github.sunaneko1223.mcsm.data.arr
+import io.github.sunaneko1223.mcsm.data.obj
+import io.github.sunaneko1223.mcsm.data.prim
+import io.github.sunaneko1223.mcsm.data.s
+import io.github.sunaneko1223.mcsm.data.toJson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** 常駐: PC とつなぎっぱなしにして、お知らせをすぐ通知にする。 */
+class EventService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val n = NotificationCompat.Builder(this, Notifier.CH_SERVICE)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("MCSM 接続中")
+            .setContentText("サーバーの状態を受け取っています")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOngoing(true)
+            .setContentIntent(Notifier.openIntent(this, null))
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        ServiceCompat.startForeground(this, Notifier.SERVICE_ID, n, type)
+        if (job?.isActive != true) job = scope.launch { loop() }
+        return START_STICKY
+    }
+
+    private suspend fun loop() {
+        val store = McsmApp.instance.store
+        var wait = 2000L
+        while (scope.isActive) {
+            val pc = store.current ?: break
+            val api = Api(pc) { store.upsert(it) }
+            try {
+                api.events().collect {
+                    wait = 2000L
+                    Notifier.handle(this, it)
+                }
+            } catch (e: ApiException) {
+                if (e.status == 401) break // ログインし直すまで止める
+            } catch (_: Exception) {
+            }
+            delay(wait)
+            wait = (wait * 2).coerceAtMost(60_000L)
+        }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+}
+
+/** 15分ごと: サーバーの一覧を前回と比べて、変わったところを通知する。 */
+class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val store = McsmApp.instance.store
+        val pc = store.current ?: return Result.success()
+        val api = Api(pc) { store.upsert(it) }
+        val settings = store.notify
+        return try {
+            val servers = api.get("/servers").arr().map { it.obj() }
+            val now = servers.associate { s ->
+                s.s("name") to mapOf("state" to s.s("state"), "online" to s["online"].arr().mapNotNull { it.prim()?.content })
+            }
+            val before = runCatching { JsonCodec.parseToJsonElement(store.snapshot).obj() }.getOrNull()
+            if (before != null) {
+                for ((name, cur) in now) {
+                    val b = before[name].obj()
+                    val oldState = b.s("state")
+                    val newState = cur["state"] as String
+                    if (settings.serverState && oldState.isNotEmpty() && oldState != newState) Notifier.stateChanged(applicationContext, name, oldState, newState)
+                    @Suppress("UNCHECKED_CAST")
+                    val nowOnline = (cur["online"] as List<String>).toSet()
+                    val beforeOnline = b["online"].arr().mapNotNull { it.prim()?.content }.toSet()
+                    if (settings.players && b.isNotEmpty()) Notifier.playersChanged(applicationContext, name, beforeOnline, nowOnline)
+                }
+                if (settings.admin && pc.role == "admin") {
+                    val pend = runCatching { api.get("/web/overview").obj().a("pending").map { it.obj() } }.getOrDefault(emptyList())
+                    val known = before["_pending"].arr().mapNotNull { it.prim()?.content }.toSet()
+                    pend.filter { it.s("id") !in known }.forEach { p ->
+                        Notifier.handle(applicationContext, kotlinx.serialization.json.buildJsonObject {
+                            put("type", kotlinx.serialization.json.JsonPrimitive("web_pending"))
+                            put("pending", p)
+                        })
+                    }
+                    store.snapshot = toJson(now + ("_pending" to pend.map { it.s("id") })).toString()
+                    return Result.success()
+                }
+            }
+            store.snapshot = toJson(now).toString()
+            Result.success()
+        } catch (e: ApiException) {
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+/** 電源を入れたとき・アプリを更新したとき: 通知の受け方を元に戻す。 */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        Notifier.applyMode(context)
+    }
+}
