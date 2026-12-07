@@ -78,6 +78,17 @@ class Session(val store: Store) {
         _pc.value = n
     }
 
+    /** PC が教えてくれたアドレスを足す(今つながっているものは先頭のまま)。名前も PC のものに。 */
+    fun addUrls(urls: List<String>, pcName: String) {
+        val p = _pc.value ?: return
+        val merged = (p.urls + urls.map { it.trimEnd('/') }).distinct()
+        val n = p.copy(urls = merged, name = pcName.ifBlank { p.name })
+        if (n == p) return
+        store.upsert(n)
+        _pc.value = n
+        api = make(n)
+    }
+
     /** ログインしている間、PC からのお知らせを受け続ける(切れたらつなぎ直す)。 */
     fun restartEvents() {
         eventJob?.cancel()

@@ -36,7 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.sp
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
+import io.github.sunaneko1223.mcsm.data.arr
+import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.obj
+import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
 import kotlinx.coroutines.launch
 
@@ -73,7 +76,7 @@ fun AppRoot(openServer: String?) {
     val toast: (String) -> Unit = { m -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m) } }
 
     // 起動したとき: PC がなければ追加、あればログインの状態を確かめる
-    LaunchedEffect(Unit) { checkAuth(nav, openServer) }
+    LaunchedEffect(Unit) { checkAuth(nav, openServer, toast) }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
 
@@ -113,7 +116,7 @@ fun AppRoot(openServer: String?) {
 val LocalNav = androidx.compose.runtime.staticCompositionLocalOf<Nav> { error("no nav") }
 
 /** PC にログインの状態を聞いて、行き先を決める。 */
-suspend fun checkAuth(nav: Nav, openServer: String? = null) {
+suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> Unit)? = null) {
     val session = McsmApp.instance.session
     val api = session.api ?: run { nav.replace(Route.AddPc); return }
     try {
@@ -122,6 +125,9 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null) {
             "ok" -> {
                 val acc = st["account"].obj()
                 session.saveAccount(acc.s("name"), acc.s("role"))
+                // PC につなげるアドレス(家の中・外)を覚える。今つながっているものは先頭のまま
+                session.addUrls(st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
+                if ((st.int("api") ?: 0) < 1) toast?.invoke("PC の MCSM が古いようです。PC の MCSM を更新してください")
                 session.restartEvents()
                 nav.replace(Route.Home(1))
                 if (openServer != null) nav.go(Route.Server(openServer))
