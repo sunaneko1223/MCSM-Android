@@ -1,0 +1,112 @@
+package io.github.sunaneko1223.mcsm
+
+import android.app.Application
+import io.github.sunaneko1223.mcsm.data.Api
+import io.github.sunaneko1223.mcsm.data.ApiException
+import io.github.sunaneko1223.mcsm.data.Pc
+import io.github.sunaneko1223.mcsm.data.Store
+import io.github.sunaneko1223.mcsm.notify.Notifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+class McsmApp : Application() {
+    lateinit var store: Store
+    lateinit var session: Session
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        store = Store(this)
+        session = Session(store)
+        Notifier.createChannels(this)
+    }
+
+    companion object {
+        lateinit var instance: McsmApp
+    }
+}
+
+/** 今つないでいる PC。画面はここから PC と話す。 */
+class Session(val store: Store) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val _pc = MutableStateFlow(store.current)
+    val pc: StateFlow<Pc?> = _pc
+    var api: Api? = store.current?.let { make(it) }
+        private set
+
+    /** PC からのお知らせ(状態・ログ・プレイヤーなど)。画面が見る。 */
+    private val _events = MutableSharedFlow<JsonObject>(extraBufferCapacity = 256)
+    val events: SharedFlow<JsonObject> = _events
+    val connected = MutableStateFlow(false)
+    private var eventJob: Job? = null
+
+    private fun make(pc: Pc) = Api(pc) { changed ->
+        store.upsert(changed)
+        if (_pc.value?.id == changed.id) _pc.value = changed
+    }
+
+    fun select(pc: Pc) {
+        store.upsert(pc)
+        store.currentId = pc.id
+        _pc.value = pc
+        api = make(pc)
+        restartEvents()
+    }
+
+    fun forget(id: String) {
+        store.remove(id)
+        val next = store.current
+        _pc.value = next
+        api = next?.let { make(it) }
+        restartEvents()
+    }
+
+    fun saveAccount(name: String, role: String) {
+        val p = _pc.value ?: return
+        val n = p.copy(account = name, role = role)
+        store.upsert(n)
+        _pc.value = n
+    }
+
+    /** ログインしている間、PC からのお知らせを受け続ける(切れたらつなぎ直す)。 */
+    fun restartEvents() {
+        eventJob?.cancel()
+        val a = api ?: return
+        eventJob = scope.launch {
+            var wait = 1000L
+            while (isActive) {
+                try {
+                    a.events().collect {
+                        connected.value = true
+                        wait = 1000L
+                        _events.emit(it)
+                    }
+                } catch (e: ApiException) {
+                    connected.value = false
+                    if (e.status == 401) return@launch
+                } catch (_: Exception) {
+                    connected.value = false
+                }
+                connected.value = false
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    fun stopEvents() {
+        eventJob?.cancel()
+        eventJob = null
+        connected.value = false
+    }
+}

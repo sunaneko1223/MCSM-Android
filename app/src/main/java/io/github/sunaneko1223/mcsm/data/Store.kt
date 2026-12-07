@@ -1,0 +1,72 @@
+package io.github.sunaneko1223.mcsm.data
+
+import android.content.Context
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** つなぐ PC(1台ぶん)。urls は試す順(最後につながったものが先頭)。token は端末の鍵(PC で許可されたもの)。 */
+@Serializable
+data class Pc(
+    val id: String,
+    val name: String,
+    val urls: List<String>,
+    val token: String = "",
+    val account: String = "",
+    val role: String = "",
+)
+
+enum class NotifyMode { LIVE, POLL, OFF }
+
+@Serializable
+data class NotifySettings(
+    val mode: String = NotifyMode.LIVE.name,
+    val serverState: Boolean = true,
+    val players: Boolean = true,
+    val admin: Boolean = true,
+) {
+    val modeEnum: NotifyMode get() = runCatching { NotifyMode.valueOf(mode) }.getOrDefault(NotifyMode.LIVE)
+}
+
+/** 保存しておくもの(SharedPreferences に JSON で)。 */
+class Store(context: Context) {
+    private val sp = context.getSharedPreferences("mcsm", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    var pcs: List<Pc>
+        get() = sp.getString("pcs", null)?.let { runCatching { json.decodeFromString<List<Pc>>(it) }.getOrNull() } ?: emptyList()
+        set(v) = sp.edit().putString("pcs", json.encodeToString(v)).apply()
+
+    var currentId: String?
+        get() = sp.getString("current", null)
+        set(v) = sp.edit().putString("current", v).apply()
+
+    val current: Pc? get() = pcs.firstOrNull { it.id == currentId } ?: pcs.firstOrNull()
+
+    fun upsert(pc: Pc) {
+        pcs = pcs.filter { it.id != pc.id } + pc
+    }
+
+    fun remove(id: String) {
+        pcs = pcs.filter { it.id != id }
+        if (currentId == id) currentId = pcs.firstOrNull()?.id
+    }
+
+    fun update(id: String, f: (Pc) -> Pc) {
+        pcs = pcs.map { if (it.id == id) f(it) else it }
+    }
+
+    var notify: NotifySettings
+        get() = sp.getString("notify", null)?.let { runCatching { json.decodeFromString<NotifySettings>(it) }.getOrNull() } ?: NotifySettings()
+        set(v) = sp.edit().putString("notify", json.encodeToString(v)).apply()
+
+    /** 最後に開いたサーバー(下のタブの「ダッシュボード」で開く)。 */
+    var lastServer: String?
+        get() = sp.getString("last_server", null)
+        set(v) = sp.edit().putString("last_server", v).apply()
+
+    /** 15分ごとの確認で、前回の状態と比べるためのもの。 */
+    var snapshot: String
+        get() = sp.getString("snapshot", "") ?: ""
+        set(v) = sp.edit().putString("snapshot", v).apply()
+}

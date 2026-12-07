@@ -1,0 +1,129 @@
+package io.github.sunaneko1223.mcsm.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class ApiException(val status: Int, val code: String, message: String) : Exception(message)
+
+val JsonCodec = Json { ignoreUnknownKeys = true; isLenient = true }
+
+/** PC の Web版の入口(/web/api/…)と話す。PC のアドレスが複数あれば、つながるものを順に試す。 */
+class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
+    companion object {
+        val http: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(300, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .build()
+        private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val COOKIE = "mcsm_dev"
+    }
+
+    val current: Pc get() = pc
+
+    private fun builder(base: String, path: String): Request.Builder {
+        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-MCSM", "1").header("User-Agent", "MCSM-Android")
+        if (pc.token.isNotEmpty()) b.header("Cookie", "$COOKIE=${pc.token}")
+        return b
+    }
+
+    /** つながるアドレスで送る(つながったアドレスを先頭に覚える)。 */
+    private suspend fun send(path: String, make: (Request.Builder) -> Request.Builder): Response = withContext(Dispatchers.IO) {
+        var last: IOException? = null
+        for (base in pc.urls) {
+            try {
+                val r = http.newCall(make(builder(base, path)).build()).execute()
+                remember(base, r)
+                return@withContext r
+            } catch (e: IOException) {
+                last = e
+            }
+        }
+        throw last ?: IOException("PC のアドレスがありません")
+    }
+
+    private fun remember(base: String, r: Response) {
+        var p = pc
+        if (p.urls.firstOrNull() != base) p = p.copy(urls = listOf(base) + p.urls.filter { it != base })
+        // 端末の鍵(Cookie)が新しく渡されたら覚える
+        r.headers("Set-Cookie").firstOrNull { it.startsWith("$COOKIE=") }?.let { c ->
+            val v = c.substringAfter("=").substringBefore(";")
+            if (v.isNotEmpty() && v != p.token) p = p.copy(token = v)
+        }
+        if (p != pc) {
+            pc = p
+            onPcChanged(p)
+        }
+    }
+
+    private fun parse(r: Response): JsonElement {
+        r.use {
+            val text = it.body?.string().orEmpty()
+            val el = if (text.isBlank()) JsonNull else runCatching { JsonCodec.parseToJsonElement(text) }.getOrElse { JsonNull }
+            if (!it.isSuccessful) {
+                val o = el as? JsonObject
+                throw ApiException(it.code, o?.str("error") ?: "", o?.str("message") ?: "エラーが起きました(HTTP ${it.code})")
+            }
+            return el
+        }
+    }
+
+    private fun body(b: JsonElement?): RequestBody = (b?.toString() ?: "{}").toRequestBody(JSON_TYPE)
+
+    // ---- ログイン ----
+    suspend fun auth(method: String, path: String, b: JsonElement? = null): JsonElement =
+        parse(send("/web/api/auth$path") { if (method == "GET") it.get() else it.method(method, body(b)) })
+
+    // ---- PC の操作(Web版と同じ道。権限は PC が決める)----
+    suspend fun get(path: String): JsonElement = parse(send("/web/api/v1$path") { it.get() })
+    suspend fun post(path: String, b: JsonElement? = null): JsonElement = parse(send("/web/api/v1$path") { it.post(body(b)) })
+    suspend fun put(path: String, b: JsonElement? = null): JsonElement = parse(send("/web/api/v1$path") { it.put(body(b)) })
+    suspend fun delete(path: String): JsonElement = parse(send("/web/api/v1$path") { it.delete() })
+
+    suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray): JsonElement {
+        val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}"
+        return parse(send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) })
+    }
+
+    /** PC からのお知らせ(状態・ログ・プレイヤーなど)。閉じると止まる。 */
+    fun events(): Flow<JsonObject> = callbackFlow {
+        val base = pc.urls.firstOrNull() ?: run { close(IOException("PC のアドレスがありません")); return@callbackFlow }
+        val ws = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        val req = builder(ws, "/web/api/events").build()
+        val sock = http.newWebSocket(req, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                runCatching { JsonCodec.parseToJsonElement(text).jsonObject }.getOrNull()?.let { trySend(it) }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                close(if (code == 4401) ApiException(401, "auth", "ログインし直してください") else null)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                close(t)
+            }
+        })
+        awaitClose { sock.close(1000, null) }
+    }
+}
+
+fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
