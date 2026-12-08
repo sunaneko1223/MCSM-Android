@@ -115,7 +115,7 @@ fun ServerScreen(name: String) {
             divider = { androidx.compose.material3.HorizontalDivider(color = C.line) },
         ) {
             tabs.forEach { t ->
-                val label = if (t == Tab.PLUGINS) (if (bds) "Addon" else kind.str("addon_label") ?: t.label) else t.label
+                val label = if (t == Tab.PLUGINS) (if (bds) "Addon" else if (kind.s("key") in setOf("mohist", "arclight")) "プラグイン・Mod" else kind.str("addon_label") ?: t.label) else t.label
                 Tab(t == tab, { tab = t }, text = { Text(label, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal, color = if (t == tab) C.text else C.muted) })
             }
         }
@@ -194,7 +194,28 @@ fun DashboardTab(s: JsonObject, reload: () -> Unit) {
         }
         runCatching { logs = api().get(sp(name) + "/console?lines=6").obj()["lines"].arr().mapNotNull { it.prim()?.content } }
     }
+    val bds = s.o("kind").s("key") == "bds"
+    var upd by remember(name) { mutableStateOf<JsonObject?>(null) }
+    var askUpd by remember { mutableStateOf<Confirm?>(null) }
+    val run = rememberRunner()
+    ConfirmDialog(askUpd) { askUpd = null }
+    LaunchedEffect(name, s.s("state")) { if (bds) upd = runCatching { api().get(sp(name) + "/bds-update").obj() }.getOrNull() }
     TabBody {
+        val u = upd
+        if (bds && u != null && u.bool("available")) {
+            Card {
+                Title("新しいバージョンがあります: ${u.s("latest")}")
+                Muted("今は ${u.s("current")}。統合版はクライアントとサーバーのバージョンが違うと入れません。", size = 13)
+                if (can("admin")) Btn(if (u.bool("updating")) "アップデートしています…" else "アップデートする", Modifier.fillMaxWidth(), Kind.PRIMARY) {
+                    if (u.bool("updating")) return@Btn
+                    val n = u.int("online") ?: 0
+                    val msg = if (n > 0) "$n 人が遊んでいます。止めて ${u.s("latest")} にアップデートしますか?" else "${u.s("latest")} にアップデートします(先にバックアップを作ります)。"
+                    askUpd = Confirm("アップデート", msg, "アップデートする", false) {
+                        run.run("アップデートを始めました") { api().post(sp(name) + "/bds-update", jsonOf("force" to (n > 0))); upd = api().get(sp(name) + "/bds-update").obj() }
+                    }
+                }
+            }
+        }
         StateButtons(s, reload)
         val mem = s.dbl("mem_mb")
         val xmx = s.dbl("xmx_mb")

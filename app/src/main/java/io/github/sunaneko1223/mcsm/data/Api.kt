@@ -101,8 +101,8 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     suspend fun put(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.put(body(b)) }
     suspend fun delete(path: String): JsonElement = send("/web/api/v1$path") { it.delete() }
 
-    suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray): JsonElement {
-        val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}"
+    suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray, extra: String = ""): JsonElement {
+        val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}$extra"
         return send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) }
     }
 

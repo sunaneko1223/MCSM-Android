@@ -49,7 +49,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** スマホのファイルを選んで PC に送る(プラグイン・パック)。 */
 @Composable
-fun rememberUpload(server: String, kind: String, done: () -> Unit): () -> Unit {
+fun rememberUpload(server: String, kind: String, done: () -> Unit, extra: String = ""): () -> Unit {
     val ctx = LocalContext.current
     val run = rememberRunner()
     val toast = LocalToast.current
@@ -62,7 +62,7 @@ fun rememberUpload(server: String, kind: String, done: () -> Unit): () -> Unit {
         }
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
         toast("送っています…")
-        run.run("入れました") { api().upload(server, kind, fname, bytes); done() }
+        run.run("入れました") { api().upload(server, kind, fname, bytes, extra); done() }
     }
     return { launcher.launch("*/*") }
 }
@@ -71,15 +71,24 @@ fun rememberUpload(server: String, kind: String, done: () -> Unit): () -> Unit {
 @Composable
 fun PluginsTab(s: JsonObject) {
     val name = s.s("name")
-    val (d, reload) = rememberLoad(name, setOf("job")) { api().get(sp(name) + "/plugins").obj() }
+    var which by remember(name) { mutableStateOf("plugins") } // ハイブリッド(Mohist・Arclight)は プラグイン / Mod
+    val mods = which == "mods"
+    val (d, reload) = rememberLoad(name to which, setOf("job")) { api().get(sp(name) + "/plugins" + (if (mods) "?which=mods" else "")).obj() }
+    fun body(vararg p: Pair<String, Any?>) = jsonOf(*p, *(if (mods) arrayOf<Pair<String, Any?>>("which" to "mods") else arrayOf()))
     val run = rememberRunner()
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var market by remember { mutableStateOf(false) }
     ConfirmDialog(confirm) { confirm = null }
     val adm = can("admin")
-    val upload = rememberUpload(name, "plugin", reload)
-    if (market && d != null) MarketDialog(name, d.strs("sources")) { market = false; reload() }
+    val upload = rememberUpload(name, "plugin", reload, if (mods) "&which=mods" else "")
+    if (market && d != null) MarketDialog(name, d.strs("sources"), mods) { market = false; reload() }
     TabBody {
+        if (s.o("kind").s("key") in setOf("mohist", "arclight")) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip("プラグイン", !mods) { which = "plugins" }
+                Chip("Mod", mods) { which = "mods" }
+            }
+        }
         if (d == null) { Loading(); return@TabBody }
         val word = d.str("addon_label") ?: "プラグイン"
         if (d.bool("vanilla")) { Card { Muted("このサーバーはプラグイン・Mod を使えません(Vanilla)。", size = 13) }; return@TabBody }
@@ -102,11 +111,11 @@ fun PluginsTab(s: JsonObject) {
                     }
                     if (adm) {
                         Toggle(p.bool("enabled")) { on ->
-                            run.run(if (on) "有効にしました" else "無効にしました") { api().post(sp(name) + "/plugins/toggle", jsonOf("file" to p.s("file"), "enabled" to on)); reload() }
+                            run.run(if (on) "有効にしました" else "無効にしました") { api().post(sp(name) + "/plugins/toggle", body("file" to p.s("file"), "enabled" to on)); reload() }
                         }
                         SmallBtn("削除", danger = true) {
                             confirm = Confirm("削除", "${p.str("name") ?: p.s("file")} を削除します(ごみ箱へ)。", "削除", true) {
-                                run.run("削除しました") { api().post(sp(name) + "/plugins/delete", jsonOf("file" to p.s("file"), "permanent" to false)); reload() }
+                                run.run("削除しました") { api().post(sp(name) + "/plugins/delete", body("file" to p.s("file"), "permanent" to false)); reload() }
                             }
                         }
                     } else Muted(if (p.bool("enabled")) "有効" else "無効")
@@ -120,7 +129,7 @@ private val SOURCE_LABEL = mapOf("modrinth" to "Modrinth", "hangar" to "Hangar",
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MarketDialog(server: String, sources: List<String>, onClose: () -> Unit) {
+private fun MarketDialog(server: String, sources: List<String>, mods: Boolean, onClose: () -> Unit) {
     var src by remember { mutableStateOf(sources.firstOrNull() ?: "modrinth") }
     var q by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<JsonObject>?>(null) }
@@ -129,7 +138,7 @@ private fun MarketDialog(server: String, sources: List<String>, onClose: () -> U
     val run = rememberRunner()
     LaunchedEffect(src, searching) {
         results = null
-        results = runCatching { api().get(sp(server) + "/market/search?source=$src&q=${enc(q)}").obj().a("results").map { it.obj() } }.getOrDefault(emptyList())
+        results = runCatching { api().get(sp(server) + "/market/search?source=$src&q=${enc(q)}" + (if (mods) "&which=mods" else "")).obj().a("results").map { it.obj() } }.getOrDefault(emptyList())
     }
     LaunchedEffect(Unit) {
         McsmApp.instance.session.events.collect { e ->
@@ -173,7 +182,7 @@ private fun MarketDialog(server: String, sources: List<String>, onClose: () -> U
                                     else -> SmallBtn("入れる") {
                                         installed[id] = "…"
                                         run.run(onError = { installed.remove(id) }) {
-                                            val j = api().post(sp(server) + "/market/install", jsonOf("targets" to listOf(mapOf("source" to src, "id" to id)))).obj()
+                                            val j = api().post(sp(server) + "/market/install", jsonOf("targets" to listOf(mapOf("source" to src, "id" to id)), "which" to (if (mods) "mods" else null))).obj()
                                             installed[id] = j.o("job").s("id")
                                         }
                                     }

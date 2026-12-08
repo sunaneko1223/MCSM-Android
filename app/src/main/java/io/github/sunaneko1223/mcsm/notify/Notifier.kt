@@ -103,6 +103,11 @@ object Notifier {
                 val what = if (p.s("kind") == "account") "新しいアカウント" else "新しい端末"
                 post(c, CH_ADMIN, "$what: ${p.s("name")}", "確認コード ${p.s("code").chunked(3).joinToString(" ")} ・ ${p.s("label")}。PC の MCSM か、アプリの「API & Remote」で許可できます。")
             }
+            "update" -> if (st.serverState) when (e.s("state")) {
+                "available" -> post(c, CH_SERVER, "「$server」: 新しいバージョンがあります", "${e.s("latest")}(今は ${e.s("current")})。アプリのダッシュボードからアップデートできます。", server)
+                "done" -> post(c, CH_SERVER, "「$server」を ${e.s("latest")} にアップデートしました", e.s("message").ifEmpty { "参加できます。" }, server)
+                "failed" -> post(c, CH_SERVER, "「$server」をアップデートできませんでした", e.s("message"), server)
+            }
             "ai_confirm" -> if (st.admin) post(c, CH_ADMIN, "AIの操作の確認(${e.s("client").ifEmpty { "AI" }})", "${e.s("title")}\n${e.s("text")}\nPC の MCSM で はい/いいえ を選んでください。")
         }
     }
