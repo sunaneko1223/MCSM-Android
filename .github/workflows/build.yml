@@ -47,4 +47,6 @@ jobs:
             echo "$VER は出しずみ"; exit 0
           fi
           cp app/build/outputs/apk/release/app-release.apk "MCSM-${VER}.apk"
-          gh release create "$VER" "MCSM-${VER}.apk" --target "$GITHUB_SHA" --title "MCSM ${VER}" --notes "Android アプリ ${VER}"
+          python3 -c "import re,sys;s=open('CHANGELOG.md',encoding='utf-8').read();v=sys.argv[1];m=re.search(r'^## '+re.escape(v)+r'[ \t]*\n(.*?)(?=^## |\Z)',s,re.S|re.M);open('notes.md','w',encoding='utf-8').write((m.group(1).strip() if m else '')+chr(10))" "${VER#v}"
+          printf '\n---\nAPK(MCSM-%s.apk)をダウンロードして入れてください。入れているなら、アプリの「アプリ設定 › アプリの更新」から更新できます。\n' "$VER" >> notes.md
+          gh release create "$VER" "MCSM-${VER}.apk" --target "$GITHUB_SHA" --title "MCSM ${VER}" --notes-file notes.md
