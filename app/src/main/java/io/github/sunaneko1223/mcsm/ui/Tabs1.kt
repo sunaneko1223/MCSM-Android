@@ -1,5 +1,14 @@
 package io.github.sunaneko1223.mcsm.ui
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -128,6 +137,17 @@ private fun PlayerSection(
     }
 }
 
+/** PC の仕事(取り込み・書き出し)が終わるまで待つ。 */
+suspend fun waitJob(id: String, onProgress: (JsonObject) -> Unit = {}): JsonObject {
+    while (true) {
+        delay(800)
+        val j = api().get("/jobs").obj().a("jobs").map { it.obj() }.firstOrNull { it.s("id") == id }
+            ?: return kotlinx.serialization.json.buildJsonObject { put("state", kotlinx.serialization.json.JsonPrimitive("error")); put("message", kotlinx.serialization.json.JsonPrimitive("仕事が見つかりません")) }
+        if (j.s("state") != "running") return j
+        onProgress(j)
+    }
+}
+
 // ================= ワールド =================
 @Composable
 fun WorldsTab(s: JsonObject) {
@@ -139,6 +159,77 @@ fun WorldsTab(s: JsonObject) {
     val adm = can("admin")
     var newName by remember { mutableStateOf("") }
     var seed by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
+    // ---- ダウンロード: 保存先を選ぶ → PC で zip に書き出す → 受け取る ----
+    var dlWorld by remember { mutableStateOf<String?>(null) }
+    var dlText by remember { mutableStateOf("") }
+    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        val world = dlWorld
+        if (uri == null || world == null) { dlWorld = null; return@rememberLauncherForActivityResult }
+        run.run("保存しました", onError = { e -> dlWorld = null; toast(e.message ?: "保存できませんでした") }) {
+            dlText = "書き出しの準備…"
+            val r = api().exportWorld(name, world).obj()
+            val job = waitJob(r.o("job")?.s("id") ?: "") { j -> j.int("percent")?.let { dlText = "書き出し中… $it%" } }
+            if (job.s("state") != "done") throw Exception(job.str("message") ?: "書き出せませんでした")
+            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                api().download(r.s("download"), out) { done, total -> dlText = if (total > 0) "受け取り中… ${done * 100 / total}%" else "受け取り中… ${fmtBytes(done.toDouble())}" }
+            } ?: throw Exception("保存先を開けませんでした")
+            dlWorld = null
+        }
+    }
+    // ---- アップロード ----
+    var upUri by remember { mutableStateOf<Uri?>(null) }
+    var upFile by remember { mutableStateOf("") }
+    var upSize by remember { mutableStateOf(0L) }
+    var upName by remember { mutableStateOf("") }
+    val stopped = s.s("state") in setOf("STOPPED", "CRASHED")
+    var upNow by remember(stopped) { mutableStateOf(stopped) }
+    var upText by remember { mutableStateOf<String?>(null) }
+    var upPct by remember { mutableStateOf(0f) }
+    var upJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        var fname = "world.zip"
+        var size = -1L
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val j = c.getColumnIndex(OpenableColumns.SIZE)
+            if (c.moveToFirst()) {
+                if (i >= 0) fname = c.getString(i)
+                if (j >= 0 && !c.isNull(j)) size = c.getLong(j)
+            }
+        }
+        if (!Regex("(?i).+\\.(zip|mcworld)$").matches(fname)) { toast("zip か .mcworld のファイルを選んでください"); return@rememberLauncherForActivityResult }
+        if (size > 2L * 1024 * 1024 * 1024) { toast("ファイルが大きすぎます(2GBまで)"); return@rememberLauncherForActivityResult }
+        upUri = uri; upFile = fname; upSize = size
+        if (upName.isBlank()) upName = fname.replace(Regex("(?i)\\.(zip|mcworld)$"), "").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    }
+    fun startUpload() {
+        val uri = upUri ?: return
+        upText = "$upFile を送っています"; upPct = 0f
+        upJob = scope.launch {
+            try {
+                val r = api().uploadWorld(name, upFile, upName.trim(), upNow, upSize, { ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("ファイルを開けません") }) { done, total ->
+                    if (total > 0) { upPct = done.toFloat() / total; upText = "送っています ${fmtBytes(done.toDouble())} / ${fmtBytes(total.toDouble())}" }
+                }.obj()
+                upText = "PC で取り込んでいます"; upPct = 0f
+                val job = waitJob(r.o("job")?.s("id") ?: "") { j -> j.int("percent")?.let { upPct = it / 100f } }
+                if (job.s("state") == "done") {
+                    toast(if (upNow) "取り込んで、使うワールドにしました" else "取り込みました")
+                    upUri = null; upFile = ""; upName = ""
+                    reload()
+                } else toast(job.str("message") ?: "取り込めませんでした")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                toast("やめました")
+            } catch (e: Exception) {
+                toast(e.message ?: "送れませんでした")
+            } finally {
+                upText = null; upJob = null
+            }
+        }
+    }
     TabBody {
         if (d == null) { Loading(); return@TabBody }
         Card {
@@ -152,6 +243,9 @@ fun WorldsTab(s: JsonObject) {
                         }
                         Muted(if (w.bool("exists")) "${fmtBytes(w.dbl("size"))} ・ ${fmtTime(w.dbl("mtime"))}" else "まだ作られていません(次の起動で作られます)")
                     }
+                    if (adm && w.bool("exists")) {
+                        SmallBtn("↓", enabled = dlWorld == null) { dlWorld = w.s("name"); saveAs.launch(w.s("name") + ".zip") }
+                    }
                     if (adm && !w.bool("active")) {
                         SmallBtn("使う") { run.run("次の起動からこのワールドを使います") { api().post(sp(name) + "/worlds/active", jsonOf("world" to w.s("name"))); reload() } }
                         SmallBtn("削除", danger = true) {
@@ -163,7 +257,26 @@ fun WorldsTab(s: JsonObject) {
                 }
             }
         }
+        if (dlWorld != null && dlText.isNotEmpty()) Card { Muted("${dlWorld}: $dlText", size = 13) }
         if (adm) {
+            Card {
+                Title("ワールドをアップロード")
+                Btn(if (upFile.isEmpty()) "ファイルを選ぶ(zip / .mcworld ・ 2GB まで)" else "$upFile(${fmtBytes(upSize.toDouble())})", Modifier.fillMaxWidth(), enabled = upText == null) { pick.launch("*/*") }
+                Field(upName, { upName = it }, "ワールドの名前", enabled = upText == null)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Toggle(upNow, enabled = stopped && upText == null) { upNow = it }
+                    Text("上げたらすぐ使う(停止中のみ)", color = if (stopped) C.text else C.muted)
+                }
+                val t = upText
+                if (t == null) {
+                    Btn("アップロード", Modifier.fillMaxWidth(), kind = Kind.PRIMARY, enabled = upUri != null && upName.isNotBlank()) { startUpload() }
+                } else {
+                    Muted(t, size = 13)
+                    LinearProgressIndicator(progress = { upPct }, modifier = Modifier.fillMaxWidth(), color = C.accent, trackColor = C.line)
+                    Muted("送っている間はアプリを開いたままにしてください", size = 11)
+                    if (t.startsWith("$upFile を") || t.startsWith("送って")) SmallBtn("やめる") { upJob?.cancel() }
+                }
+            }
             Card {
                 Title("新しいワールド")
                 Muted("今のワールドは残ります。次の起動で作られます。")

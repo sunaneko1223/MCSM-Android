@@ -1,6 +1,8 @@
 package io.github.sunaneko1223.mcsm.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -18,7 +20,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
 class ApiException(val status: Int, val code: String, message: String) : Exception(message)
@@ -104,6 +109,65 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray, extra: String = ""): JsonElement {
         val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}$extra"
         return send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) }
+    }
+
+    // ---- 自分のアカウント(Discord とつなぐ)----
+    suspend fun me(method: String, path: String, b: JsonElement? = null): JsonElement =
+        send("/web/api/me$path") { if (method == "GET") it.get() else it.method(method, if (method == "DELETE") null else body(b)) }
+
+    // ---- ワールドを送る・持ち帰る(大きいので、少しずつ読み書きして進み具合を知らせる)----
+    suspend fun uploadWorld(
+        server: String, filename: String, name: String, activate: Boolean,
+        size: Long, open: () -> InputStream, onProgress: (Long, Long) -> Unit,
+    ): JsonElement {
+        val me = currentCoroutineContext()[Job] // 「やめる」で止められるように
+        val q = "/web/api/upload/${enc(server)}/world?filename=${enc(filename)}&name=${enc(name)}&activate=${if (activate) 1 else 0}"
+        val rb = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = size
+            override fun writeTo(sink: BufferedSink) {
+                open().use { input ->
+                    val buf = ByteArray(256 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (me?.isActive == false) throw IOException("やめました")
+                        sink.write(buf, 0, n)
+                        done += n
+                        onProgress(done, size)
+                    }
+                }
+            }
+        }
+        return send(q) { it.post(rb) }
+    }
+
+    suspend fun exportWorld(server: String, world: String): JsonElement =
+        send("/web/api/export/${enc(server)}/world") { it.post(body(JsonObject(mapOf("world" to kotlinx.serialization.json.JsonPrimitive(world))))) }
+
+    /** PC から受け取って out に書く(つながっているアドレスで)。 */
+    suspend fun download(path: String, out: OutputStream, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+        val base = pc.urls.firstOrNull() ?: throw IOException("PC のアドレスがありません")
+        http.newCall(builder(base, path).get().build()).execute().use { r ->
+            if (!r.isSuccessful) {
+                val o = runCatching { JsonCodec.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject }.getOrNull()
+                throw ApiException(r.code, o?.str("error") ?: "", o?.str("message") ?: "受け取れませんでした(HTTP ${r.code})")
+            }
+            val body = r.body ?: throw IOException("中身がありません")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                val buf = ByteArray(256 * 1024)
+                var done = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    onProgress(done, total)
+                }
+            }
+        }
     }
 
     /** PC からのお知らせ(状態・ログ・プレイヤーなど)。閉じると止まる。 */
