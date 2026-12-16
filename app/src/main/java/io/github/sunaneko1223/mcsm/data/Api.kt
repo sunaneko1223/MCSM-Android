@@ -38,6 +38,8 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(300, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS)
+            .followRedirects(false) // PC は転送しない。転送先に端末の鍵(Cookie)を送らないように
+            .followSslRedirects(false)
             .build()
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         const val COOKIE = "mcsm_dev"
@@ -55,6 +57,10 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     private suspend fun send(path: String, make: (Request.Builder) -> Request.Builder): JsonElement = withContext(Dispatchers.IO) {
         var last: IOException? = null
         for (base in pc.urls) {
+            if (!NetPolicy.isAllowedBase(base)) { // インターネット越しの http には鍵もパスワードも送らない
+                last = IOException("インターネット越しは https のアドレスでつないでください")
+                continue
+            }
             val r = try {
                 http.newCall(make(builder(base, path)).build()).execute()
             } catch (e: IOException) {
@@ -148,7 +154,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
 
     /** PC から受け取って out に書く(つながっているアドレスで)。 */
     suspend fun download(path: String, out: OutputStream, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-        val base = pc.urls.firstOrNull() ?: throw IOException("PC のアドレスがありません")
+        val base = pc.urls.firstOrNull { NetPolicy.isAllowedBase(it) } ?: throw IOException("PC のアドレスがありません")
         http.newCall(builder(base, path).get().build()).execute().use { r ->
             if (!r.isSuccessful) {
                 val o = runCatching { JsonCodec.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject }.getOrNull()
@@ -172,7 +178,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
 
     /** PC からのお知らせ(状態・ログ・プレイヤーなど)。閉じると止まる。 */
     fun events(): Flow<JsonObject> = callbackFlow {
-        val base = pc.urls.firstOrNull() ?: run { close(IOException("PC のアドレスがありません")); return@callbackFlow }
+        val base = pc.urls.firstOrNull { NetPolicy.isAllowedBase(it) } ?: run { close(IOException("PC のアドレスがありません")); return@callbackFlow }
         val ws = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         val req = builder(ws, "/web/api/events").build()
         val sock = http.newWebSocket(req, object : WebSocketListener() {

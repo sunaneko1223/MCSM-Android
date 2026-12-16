@@ -66,7 +66,15 @@ private fun AuthPage(content: @Composable () -> Unit) {
 
 /** QR や URL から: PC の入口と招待のトークン。 */
 fun parsePcUrl(text: String): Pair<String, String?>? {
-    val t = text.trim().let { if (!it.startsWith("http://") && !it.startsWith("https://")) "http://$it" else it }
+    // 書いていなければ: 家の中の PC は http、インターネット越しは https
+    var raw = text.trim()
+    val first = raw.substringBefore('/').substringBefore('?').substringBefore('#')
+    // かっこのない IPv6(fd00::1 など)は [ ] で囲む
+    if (!raw.contains("://") && first.count { it == ':' } > 1 && !first.startsWith("[")) raw = "[$first]" + raw.removePrefix(first)
+    val hostPart = raw.substringBefore('/').substringBefore('?').substringBefore('#')
+        .let { if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':') }
+    val t = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) raw
+    else if (io.github.sunaneko1223.mcsm.data.NetPolicy.isLocalHost(hostPart)) "http://$raw" else "https://$raw"
     val u = runCatching { Uri.parse(t) }.getOrNull() ?: return null
     val host = u.host ?: return null
     val scheme = u.scheme ?: "http"
@@ -107,6 +115,10 @@ fun AddPcScreen() {
 private fun connect(text: String, nav: Nav, toast: (String) -> Unit, runner: Runner) {
     val p = parsePcUrl(text) ?: run { toast("アドレスの形が正しくありません"); return }
     val (base, invite) = p
+    if (!io.github.sunaneko1223.mcsm.data.NetPolicy.isAllowedBase(base)) {
+        toast("インターネット越しは https:// のアドレスでつないでください(http だとパスワードが暗号化されずに流れます)")
+        return
+    }
     val session = McsmApp.instance.session
     val existing = McsmApp.instance.store.pcs.firstOrNull { it.urls.contains(base) }
     val pc = existing ?: Pc(UUID.randomUUID().toString(), Uri.parse(base).host ?: base, listOf(base))

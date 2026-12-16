@@ -258,10 +258,17 @@ fun DiscordLinkCard(role: String) {
             Field(code, { code = it.uppercase(); err = "" }, "つなぐコード(例: 7K2-Q9M)")
             if (err.isNotEmpty()) Muted(err, color = C.danger)
             Btn("つなぐ", Modifier.fillMaxWidth(), kind = Kind.PRIMARY, enabled = code.isNotBlank()) {
-                run.run("つなぎました", onError = { e -> err = e.message ?: "つなげませんでした" }) {
-                    take(api().me("POST", "/discord", jsonOf("code" to code.trim())))
+                val c = code.trim()
+                fun send(sure: Boolean): Unit = run.run("つなぎました", onError = { e ->
+                    // PC は、つなぐ前に相手の Discord の名前を知らせてくる(人のコードを貼らされていないか確かめる)
+                    if (e is io.github.sunaneko1223.mcsm.data.ApiException && e.code == "confirm" && !sure) {
+                        confirm = Confirm("Discord とつなぐ", e.message ?: "", "つなぐ") { send(true) }
+                    } else err = e.message ?: "つなげませんでした"
+                }) {
+                    take(api().me("POST", "/discord", if (sure) jsonOf("code" to c, "confirm" to true) else jsonOf("code" to c)))
                     code = ""
                 }
+                send(false)
             }
         } else {
             l.forEach { x ->

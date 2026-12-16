@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 家の中(LAN)の PC には http でつなぐので、平文を許す。外からは https。 -->
+<!-- 家の中(LAN)の PC には http でつなぐので、平文の通信そのものは止めない。
+     IP アドレスの範囲はここでは書けないため、インターネット越しの http は data/NetPolicy.kt で止めている
+     (端末の鍵とパスワードを平文で送らない)。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
