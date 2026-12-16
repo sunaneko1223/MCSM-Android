@@ -14,6 +14,7 @@ data class Pc(
     val token: String = "",
     val account: String = "",
     val role: String = "",
+    val pcId: String = "", // 招待の確認で PC から受け取る。端末の印(DeviceId)に使う
 )
 
 enum class NotifyMode { LIVE, POLL, OFF }

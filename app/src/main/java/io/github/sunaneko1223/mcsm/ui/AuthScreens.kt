@@ -126,6 +126,7 @@ private fun connect(text: String, nav: Nav, toast: (String) -> Unit, runner: Run
     runner.run {
         if (invite != null) {
             val ok = session.api!!.auth("GET", "/invite/$invite").obj()
+            session.api!!.rememberPcId(ok.s("pc_id"))
             if (ok["ok"]?.toString() == "true") nav.replace(Route.Signup(invite))
             else toast("この招待リンクは使えません(期限切れ・使用済み)。新しい招待リンクをもらってください")
         } else {

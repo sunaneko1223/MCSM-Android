@@ -1,5 +1,9 @@
 package io.github.sunaneko1223.mcsm.data
 
+import android.os.Build
+import android.provider.Settings
+import io.github.sunaneko1223.mcsm.BuildConfig
+import io.github.sunaneko1223.mcsm.McsmApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,12 +48,17 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             .build()
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         const val COOKIE = "mcsm_dev"
+        const val DEVICE_HEADER = "X-MCSM-Device"
+        private val USER_AGENT = "MCSM-Android/${BuildConfig.VERSION_NAME} (${Build.MODEL.take(40)})"
+        private val androidId: String by lazy {
+            Settings.Secure.getString(McsmApp.instance.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        }
     }
 
     val current: Pc get() = pc
 
     private fun builder(base: String, path: String): Request.Builder {
-        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-MCSM", "1").header("User-Agent", "MCSM-Android")
+        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-MCSM", "1").header("User-Agent", USER_AGENT)
         if (pc.token.isNotEmpty()) b.header("Cookie", "$COOKIE=${pc.token}")
         return b
     }
@@ -106,7 +115,21 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
 
     // ---- ログイン ----
     suspend fun auth(method: String, path: String, b: JsonElement? = null): JsonElement =
-        send("/web/api/auth$path") { if (method == "GET") it.get() else it.method(method, body(b)) }
+        send("/web/api/auth$path") { withDevice(if (method == "GET") it.get() else it.method(method, body(b)), path) }
+
+    /** 招待の確認・アカウント作成・ログインにだけ、この PC 用の端末の印を付ける(PC の BAN に使う)。 */
+    private fun withDevice(r: Request.Builder, path: String): Request.Builder {
+        val id = DeviceId.forPc(androidId, pc.pcId)
+        if (id.isNotEmpty() && (path == "/login" || path == "/signup" || path.startsWith("/invite/"))) r.header(DEVICE_HEADER, id)
+        return r
+    }
+
+    /** 招待の確認で受け取った PC の印を覚える。 */
+    fun rememberPcId(id: String) {
+        if (!DeviceId.validPcId(id) || id == pc.pcId) return
+        pc = pc.copy(pcId = id)
+        onPcChanged(pc)
+    }
 
     // ---- PC の操作(Web版と同じ道。権限は PC が決める)----
     suspend fun get(path: String): JsonElement = send("/web/api/v1$path") { it.get() }
