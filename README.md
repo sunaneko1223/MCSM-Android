@@ -1,5 +1,13 @@
 # MCSM Android
 
-[MCSM(Minecraft Server Manager)](https://github.com/sunaneko1223/MCSM) の Android アプリです。PC の MCSM に、家の Wi-Fi でも外からでもつないで、サーバーを管理できます。
+PC の [MCSM](https://github.com/sunaneko1223/MCSM) をスマホから操作するための Android アプリです。家の Wi-Fi からでも外からでもつなげます。
 
-作成中です。
+## 入れ方
+
+1. [Releases](https://github.com/sunaneko1223/MCSM-Android/releases/latest) から `MCSM-v<バージョン>.apk` をダウンロードして開きます
+   - 「この提供元のアプリを許可」を聞かれたら、オンにしてください
+2. PC の MCSM の「API & Remote › Web版」に出る QR を読むと、PC とつながります。友達は、もらった招待リンクの QR を読んでください
+
+新しいバージョンは、アプリの「アプリ設定 › アプリの更新」から入れられます。
+
+インターネット越しにつなぐときは、https のアドレスを使ってください。家の中の PC と Tailscale なら http でもつながります。
