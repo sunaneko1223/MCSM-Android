@@ -42,6 +42,9 @@ import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.data.str
 import io.github.sunaneko1223.mcsm.data.strs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 
 /** 読み込み → 表示。reload で読み直し。server のお知らせ(types)が来たら自動で読み直す。 */
@@ -59,9 +62,9 @@ fun <T> rememberLoad(key: Any, events: Set<String> = emptySet(), server: String?
     }
     if (events.isNotEmpty()) {
         LaunchedEffect(key) {
-            McsmApp.instance.session.events.collect { e ->
-                if (e.s("type") in events && (server == null || e.s("server") == server)) { delay(300); tick++ }
-            }
+            McsmApp.instance.session.events
+                .filter { e -> e.s("type") == "resync" || (e.s("type") in events && (server == null || e.s("server") == server)) }
+                .collectLatest { delay(300); tick++ } // 続けて来たら最後の1回だけ読み直す
         }
     }
     return data to { tick++ }
@@ -139,9 +142,12 @@ private fun PlayerSection(
 
 /** PC の仕事(取り込み・書き出し)が終わるまで待つ。 */
 suspend fun waitJob(id: String, onProgress: (JsonObject) -> Unit = {}): JsonObject {
+    val events = McsmApp.instance.session.events
     while (true) {
-        delay(800)
-        val j = api().get("/jobs").obj().a("jobs").map { it.obj() }.firstOrNull { it.s("id") == id }
+        // 進み具合は PC からのお知らせで届く。取りこぼしたとき用に、2秒来なければ聞きに行く(PC は終わった仕事も覚えている)
+        val j = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+            events.first { it.s("type") == "job" && it.o("job").s("id") == id }.o("job")
+        } ?: api().get("/jobs").obj().a("jobs").map { it.obj() }.firstOrNull { it.s("id") == id }
             ?: return kotlinx.serialization.json.buildJsonObject { put("state", kotlinx.serialization.json.JsonPrimitive("error")); put("message", kotlinx.serialization.json.JsonPrimitive("仕事が見つかりません")) }
         if (j.s("state") != "running") return j
         onProgress(j)
@@ -191,16 +197,7 @@ fun WorldsTab(s: JsonObject) {
     var upJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        var fname = "world.zip"
-        var size = -1L
-        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val j = c.getColumnIndex(OpenableColumns.SIZE)
-            if (c.moveToFirst()) {
-                if (i >= 0) fname = c.getString(i)
-                if (j >= 0 && !c.isNull(j)) size = c.getLong(j)
-            }
-        }
+        val (fname, size) = nameAndSize(ctx, uri, "world.zip")
         if (!Regex("(?i).+\\.(zip|mcworld)$").matches(fname)) { toast("zip か .mcworld のファイルを選んでください"); return@rememberLauncherForActivityResult }
         if (size > 2L * 1024 * 1024 * 1024) { toast("ファイルが大きすぎます(2GBまで)"); return@rememberLauncherForActivityResult }
         upUri = uri; upFile = fname; upSize = size
@@ -423,9 +420,6 @@ fun SchedulesTab(s: JsonObject) {
     }
 }
 
-/** 文字の一覧(JsonArray の中の文字)。 */
-fun JsonObject.strList(k: String): List<String> = this[k].arr().mapNotNull { it.prim()?.content }
-
 @Composable
 fun KV(k: String, v: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,5 +428,3 @@ fun KV(k: String, v: String) {
     }
 }
 
-fun JsonObject.stateOf(): String = s("state")
-fun JsonObject.oo(k: String) = o(k)

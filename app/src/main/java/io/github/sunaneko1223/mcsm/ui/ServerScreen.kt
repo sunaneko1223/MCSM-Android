@@ -60,6 +60,8 @@ import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.data.str
 import io.github.sunaneko1223.mcsm.data.strs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.serialization.json.JsonObject
 
 /** サーバーの中のタブ(PC版と同じ並び)。 */
@@ -88,9 +90,9 @@ fun ServerScreen(name: String) {
         }
     }
     LaunchedEffect(name) {
-        McsmApp.instance.session.events.collect { e ->
-            if (e.s("server") == name && e.s("type") in setOf("state", "players")) { delay(250); tick++ }
-        }
+        McsmApp.instance.session.events
+            .filter { e -> e.s("type") == "resync" || (e.s("server") == name && e.s("type") in RELOAD_ON) }
+            .collectLatest { delay(250); tick++ } // 続けて来たら前の分は取り消して、最後の1回だけ
     }
     val srv = s
     Column(Modifier.fillMaxSize()) {
@@ -257,18 +259,27 @@ fun DashboardTab(s: JsonObject, reload: () -> Unit) {
     }
 }
 
+private val RELOAD_ON = setOf("state", "players")
+private val ERROR_RE = Regex("\\b(ERROR|SEVERE|FATAL)\\b")
+private val WARN_RE = Regex("\\b(WARN|WARNING)\\b")
+
 private fun lineColor(t: String): Color = when {
     t.startsWith("[MCSM]") || t.contains("[MCSM]") -> C.blue
-    Regex("\\b(ERROR|SEVERE|FATAL)\\b").containsMatchIn(t) -> C.danger
-    Regex("\\b(WARN|WARNING)\\b").containsMatchIn(t) -> C.warn
+    ERROR_RE.containsMatchIn(t) -> C.danger
+    WARN_RE.containsMatchIn(t) -> C.warn
     t.startsWith(">") -> C.muted
     else -> C.consoleText
 }
 
+/** コンソールの1行。色は届いたときに1回だけ決める(ログが流れるたびに全部の行を調べ直さない)。 */
+private class LogLine(val id: Long, val text: String, val color: Color)
+
 @Composable
 fun ConsoleTab(s: JsonObject) {
     val name = s.s("name")
-    val lines = remember(name) { mutableStateListOf<String>() }
+    val lines = remember(name) { mutableStateListOf<LogLine>() }
+    val counter = remember(name) { longArrayOf(0) }
+    fun line(t: String) = LogLine(counter[0]++, t, lineColor(t))
     var previous by remember(name) { mutableStateOf(false) }
     var filter by remember { mutableStateOf(0) } // 0=すべて 1=警告 2=エラー
     var follow by remember { mutableStateOf(true) }
@@ -280,20 +291,31 @@ fun ConsoleTab(s: JsonObject) {
             val d = api().get(sp(name) + "/console?lines=500").obj()
             previous = d.bool("previous")
             lines.clear()
-            lines.addAll(d["lines"].arr().mapNotNull { it.prim()?.content })
+            lines.addAll(d["lines"].arr().mapNotNull { it.prim()?.content?.let(::line) })
         }
         McsmApp.instance.session.events.collect { e ->
+            if (e.s("type") == "resync") { // 画面を閉じていた間のログを読み直す
+                runCatching { api().get(sp(name) + "/console?lines=500").obj() }.getOrNull()?.let { d ->
+                    lines.clear()
+                    lines.addAll(d["lines"].arr().mapNotNull { it.prim()?.content?.let(::line) })
+                }
+            }
             if (e.s("type") == "log" && e.s("server") == name) {
-                lines.add(e.s("text"))
+                lines.add(line(e.s("text")))
                 if (lines.size > 3000) lines.removeRange(0, lines.size - 3000)
             }
         }
     }
-    val shown = when (filter) {
-        1 -> lines.filter { lineColor(it) == C.warn || lineColor(it) == C.danger }
-        2 -> lines.filter { lineColor(it) == C.danger }
-        else -> lines
+    val filtered by remember(name) {
+        androidx.compose.runtime.derivedStateOf {
+            when (filter) {
+                1 -> lines.filter { it.color == C.warn || it.color == C.danger }
+                2 -> lines.filter { it.color == C.danger }
+                else -> emptyList()
+            }
+        }
     }
+    val shown: List<LogLine> = if (filter == 0) lines else filtered
     LaunchedEffect(shown.size, follow) { if (follow && shown.isNotEmpty()) listState.scrollToItem(shown.size - 1) }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -308,7 +330,7 @@ fun ConsoleTab(s: JsonObject) {
             SelectionContainer {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     if (previous && lines.isNotEmpty()) item { Text("— 前回の起動のログ —", color = C.dim, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace) }
-                    items(shown) { t -> Text(t, color = if (previous) C.dim else lineColor(t), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp) }
+                    items(shown, key = { it.id }) { l -> Text(l.text, color = if (previous) C.dim else l.color, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp) }
                 }
             }
         }

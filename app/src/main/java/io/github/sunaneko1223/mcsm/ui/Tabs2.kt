@@ -47,6 +47,21 @@ import io.github.sunaneko1223.mcsm.data.strs
 import io.github.sunaneko1223.mcsm.data.enc
 import kotlinx.serialization.json.JsonObject
 
+/** 選んだファイルの名前と大きさ(大きさが分からなければ -1)。 */
+fun nameAndSize(ctx: android.content.Context, uri: Uri, fallback: String): Pair<String, Long> {
+    var name = fallback
+    var size = -1L
+    ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val j = c.getColumnIndex(OpenableColumns.SIZE)
+        if (c.moveToFirst()) {
+            if (i >= 0) name = c.getString(i)
+            if (j >= 0 && !c.isNull(j)) size = c.getLong(j)
+        }
+    }
+    return name to size
+}
+
 /** スマホのファイルを選んで PC に送る(プラグイン・パック)。 */
 @Composable
 fun rememberUpload(server: String, kind: String, done: () -> Unit, extra: String = ""): () -> Unit {
@@ -55,14 +70,14 @@ fun rememberUpload(server: String, kind: String, done: () -> Unit, extra: String
     val toast = LocalToast.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        var fname = "file"
-        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (i >= 0 && c.moveToFirst()) fname = c.getString(i)
-        }
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
+        val fname = nameAndSize(ctx, uri, "file").first
         toast("送っています…")
-        run.run("入れました") { api().upload(server, kind, fname, bytes, extra); done() }
+        // 丸ごとメモリに読まず、送りながら少しずつ読む
+        run.run("入れました") {
+            // 大きさは渡さない(クラウドのファイルなどは表示の大きさが実際と違うことがある)
+            api().upload(server, kind, fname, -1, { ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("ファイルを開けません") }, extra)
+            done()
+        }
     }
     return { launcher.launch("*/*") }
 }
@@ -325,7 +340,7 @@ fun SettingsTab(s: JsonObject) {
         if (items.isEmpty()) {
             Card { Muted(if (!d.bool("exists")) "設定ファイルは最初の起動で作られます。一度起動してから変更してください。" else "このサーバーの設定は、PC の MCSM か設定ファイルで変えてください。", size = 13) }
         }
-        for (g in d.strList("groups")) {
+        for (g in d.strs("groups")) {
             val gi = items.filter { it.s("group") == g }
             if (gi.isEmpty()) continue
             Card {

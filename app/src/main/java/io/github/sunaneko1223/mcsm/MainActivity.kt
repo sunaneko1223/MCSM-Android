@@ -28,5 +28,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Notifier.applyMode(this) // 通知の受け方(常駐・15分ごと)を設定どおりに
+        McsmApp.instance.session.resumeEvents()
+    }
+
+    override fun onStop() {
+        // 画面を閉じている間は、画面用の接続を切る(画面を回しただけのときは切らない)
+        if (!isChangingConfigurations) McsmApp.instance.session.pauseEvents()
+        super.onStop()
     }
 }

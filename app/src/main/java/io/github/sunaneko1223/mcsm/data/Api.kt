@@ -3,6 +3,7 @@ package io.github.sunaneko1223.mcsm.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -64,6 +65,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             val r = try {
                 http.newCall(make(builder(base, path)).build()).execute()
             } catch (e: IOException) {
+                currentCoroutineContext().ensureActive() // 「やめる」で止めたときは、ほかのアドレスで送り直さない
                 last = e
                 continue
             }
@@ -112,9 +114,10 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     suspend fun put(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.put(body(b)) }
     suspend fun delete(path: String): JsonElement = send("/web/api/v1$path") { it.delete() }
 
-    suspend fun upload(server: String, kind: String, filename: String, bytes: ByteArray, extra: String = ""): JsonElement {
+    suspend fun upload(server: String, kind: String, filename: String, size: Long, open: () -> InputStream, extra: String = ""): JsonElement {
         val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}$extra"
-        return send(q) { it.post(bytes.toRequestBody("application/octet-stream".toMediaType())) }
+        val rb = streamBody(size, open, currentCoroutineContext()[Job]) { _, _ -> }
+        return send(q) { it.post(rb) }
     }
 
     // ---- 自分のアカウント(Discord とつなぐ)----
@@ -126,9 +129,14 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
         server: String, filename: String, name: String, activate: Boolean,
         size: Long, open: () -> InputStream, onProgress: (Long, Long) -> Unit,
     ): JsonElement {
-        val me = currentCoroutineContext()[Job] // 「やめる」で止められるように
         val q = "/web/api/upload/${enc(server)}/world?filename=${enc(filename)}&name=${enc(name)}&activate=${if (activate) 1 else 0}"
-        val rb = object : RequestBody() {
+        val rb = streamBody(size, open, currentCoroutineContext()[Job], onProgress) // 「やめる」で止められるように
+        return send(q) { it.post(rb) }
+    }
+
+    /** ファイルを少しずつ読んで送る本文(大きさが分からなければ -1)。job が止められたら送るのをやめる。 */
+    private fun streamBody(size: Long, open: () -> InputStream, me: Job?, onProgress: (Long, Long) -> Unit): RequestBody =
+        object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = size
             override fun writeTo(sink: BufferedSink) {
@@ -146,8 +154,6 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
                 }
             }
         }
-        return send(q) { it.post(rb) }
-    }
 
     suspend fun exportWorld(server: String, world: String): JsonElement =
         send("/web/api/export/${enc(server)}/world") { it.post(body(JsonObject(mapOf("world" to kotlinx.serialization.json.JsonPrimitive(world))))) }
