@@ -20,6 +20,9 @@ import java.io.File
 /** アプリの更新: GitHub の MCSM-Android の最新リリースを見て、新しければ APK を入れる。 */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/sunaneko1223/MCSM-Android/releases/latest"
+    // GitHub のダウンロードは別のホスト(CDN)へ転送されるので、更新だけは転送をたどる(PC の鍵は付けない)
+    private val http by lazy { Api.http.newBuilder().followRedirects(true).followSslRedirects(false).build() }
+    private const val DOWNLOAD_PREFIX = "https://github.com/sunaneko1223/MCSM-Android/releases/download/"
 
     data class Release(val version: String, val apkUrl: String, val newer: Boolean)
 
@@ -39,11 +42,13 @@ object Updater {
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder().url(LATEST).header("Accept", "application/vnd.github+json").header("User-Agent", "MCSM-Android").build()
-            Api.http.newCall(req).execute().use { r ->
+            http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@runCatching null
                 val o = JsonCodec.parseToJsonElement(r.body?.string().orEmpty()).obj()
                 val tag = o.s("tag_name")
                 val apk = o.a("assets").map { it.obj() }.firstOrNull { it.s("name").endsWith(".apk") }?.s("browser_download_url") ?: return@runCatching null
+                if (!apk.startsWith(DOWNLOAD_PREFIX)) return@runCatching null // 自分のリポジトリの Releases 以外からは入れない
+                if (!Regex("^v?\\d+(\\.\\d+){1,3}$").matches(tag)) return@runCatching null // ファイル名に使うので、変な名前のタグは入れない
                 Release(tag, apk, isNewer(tag, BuildConfig.VERSION_NAME))
             }
         }.getOrNull()
@@ -60,9 +65,10 @@ object Updater {
         val file = withContext(Dispatchers.IO) {
             runCatching {
                 val dir = File(c.cacheDir, "updates").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() } // 前に落とした古い APK を片づける
                 val f = File(dir, "mcsm-${r.version}.apk")
                 val req = Request.Builder().url(r.apkUrl).header("User-Agent", "MCSM-Android").build()
-                Api.http.newCall(req).execute().use { resp ->
+                http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@runCatching null
                     resp.body?.byteStream()?.use { input -> f.outputStream().use { input.copyTo(it) } }
                 }

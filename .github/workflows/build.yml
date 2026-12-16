@@ -19,7 +19,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: 署名の鍵(あれば)
+      - name: 署名の鍵(main への push のときだけ。プルリクエストのビルドには鍵を渡さない)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           KEYSTORE_B64: ${{ secrets.MCSM_KEYSTORE_B64 }}
         run: |
@@ -27,7 +28,13 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > release.jks
             echo "MCSM_KEYSTORE=release.jks" >> "$GITHUB_ENV"
           fi
-      - name: ビルド
+      - name: テスト
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: ビルド(プルリクエスト・署名なし)
+        if: env.MCSM_KEYSTORE == ''
+        run: ./gradlew --no-daemon assembleDebug assembleRelease
+      - name: ビルド(署名つき)
+        if: env.MCSM_KEYSTORE != ''
         env:
           MCSM_KEYSTORE_PASSWORD: ${{ secrets.MCSM_KEYSTORE_PASSWORD }}
           MCSM_KEY_ALIAS: ${{ secrets.MCSM_KEY_ALIAS }}
@@ -37,6 +44,9 @@ jobs:
         with:
           name: apk
           path: app/build/outputs/apk/**/*.apk
+      - name: 鍵を片づける
+        if: always()
+        run: rm -f release.jks
       - name: リリース(main で versionName が新しいとき・署名つきだけ)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.MCSM_KEYSTORE != ''
         env:

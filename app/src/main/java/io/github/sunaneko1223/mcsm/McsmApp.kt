@@ -81,7 +81,8 @@ class Session(val store: Store) {
     /** PC が教えてくれたアドレスを足す(今つながっているものは先頭のまま)。名前も PC のものに。 */
     fun addUrls(urls: List<String>, pcName: String) {
         val p = _pc.value ?: return
-        val merged = (p.urls + urls.map { it.trimEnd('/') }).distinct()
+        // インターネット越しの http は覚えない(鍵を平文で送る先を増やさないように)
+        val merged = (p.urls + urls.map { it.trimEnd('/') }.filter { io.github.sunaneko1223.mcsm.data.NetPolicy.isAllowedBase(it) }).distinct()
         val n = p.copy(urls = merged, name = pcName.ifBlank { p.name })
         if (n == p) return
         store.upsert(n)
