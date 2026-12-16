@@ -121,6 +121,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
     val api = session.api ?: run { nav.replace(Route.AddPc); return }
     try {
         val st = api.auth("GET", "/status").obj()
+        api.rememberPcId(st.s("pc_id")) // 招待を使わずにつないだ PC でも、次のログインから端末の印を送る
         when (st.s("state")) {
             "ok" -> {
                 val acc = st["account"].obj()

@@ -21,4 +21,12 @@ class DeviceIdTest {
         assertEquals(false, DeviceId.validPcId("x".repeat(65)))
         assertEquals(false, DeviceId.validPcId("ab:cd"))
     }
+
+    @Test fun modelNameIsHeaderSafe() {
+        assertEquals("Pixel 8", DeviceId.safeModel("Pixel 8"))
+        assertEquals("X", DeviceId.safeModel("小米X ")) // ヘッダーに入れられない文字は落とす
+        assertEquals("unknown", DeviceId.safeModel("小米"))
+        assertEquals("unknown", DeviceId.safeModel(null))
+        assertEquals(40, DeviceId.safeModel("a".repeat(80)).length)
+    }
 }

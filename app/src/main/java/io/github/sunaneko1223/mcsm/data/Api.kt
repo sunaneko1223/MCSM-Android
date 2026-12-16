@@ -49,7 +49,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         const val COOKIE = "mcsm_dev"
         const val DEVICE_HEADER = "X-MCSM-Device"
-        private val USER_AGENT = "MCSM-Android/${BuildConfig.VERSION_NAME} (${Build.MODEL.take(40)})"
+        private val USER_AGENT = "MCSM-Android/${BuildConfig.VERSION_NAME} (${DeviceId.safeModel(Build.MODEL)})"
         private val androidId: String by lazy {
             Settings.Secure.getString(McsmApp.instance.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
         }
