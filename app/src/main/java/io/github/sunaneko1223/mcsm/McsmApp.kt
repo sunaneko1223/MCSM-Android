@@ -49,6 +49,7 @@ class Session(val store: Store) {
     val events: SharedFlow<JsonObject> = _events
     val connected = MutableStateFlow(false)
     private var eventJob: Job? = null
+    private var paused = false
 
     private fun make(pc: Pc) = Api(pc) { changed ->
         store.upsert(changed)
@@ -92,6 +93,7 @@ class Session(val store: Store) {
 
     /** ログインしている間、PC からのお知らせを受け続ける(切れたらつなぎ直す)。 */
     fun restartEvents() {
+        paused = false
         eventJob?.cancel()
         val a = api ?: return
         eventJob = scope.launch {
@@ -120,5 +122,20 @@ class Session(val store: Store) {
         eventJob?.cancel()
         eventJob = null
         connected.value = false
+    }
+
+    /** 画面を閉じたら止める(電池と通信の節約)。 */
+    fun pauseEvents() {
+        if (eventJob?.isActive != true) return
+        stopEvents()
+        paused = true
+    }
+
+    /** 画面に戻ったらつなぎ直して、止めていた間の変化を画面に読み直させる。 */
+    fun resumeEvents() {
+        if (!paused) return
+        paused = false
+        restartEvents()
+        scope.launch { _events.emit(kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }) }
     }
 }
