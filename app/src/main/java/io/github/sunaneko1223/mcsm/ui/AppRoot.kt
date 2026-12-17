@@ -34,7 +34,9 @@ import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
+import io.github.sunaneko1223.mcsm.ui.logic.AuthRetry
 import io.github.sunaneko1223.mcsm.ui.logic.JobsState
+import io.github.sunaneko1223.mcsm.ui.logic.RenderGen
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.launch
 
@@ -92,9 +94,14 @@ fun AppRoot(openServer: String?) {
 
     // 知らせを受けるのはここだけ。サーバーの増減は名前の組に反映し、それ以外は今の画面に渡す
     var namesTick by remember { mutableStateOf(0) }
+    val authRetry = remember { AuthRetry() }
     LaunchedEffect(Unit) {
         session.events.collect { e ->
-            if (e.s("type") == "auth") { checkAuth(nav, toast = toast); return@collect } // 知らせが 401: その PC のログインへ
+            if (e.s("type") == "auth") { // 知らせが 401: 1 回だけ確かめ直し、続くならその PC のログインへ
+                if (authRetry.shouldRecheck(session.pc.value?.id)) checkAuth(nav, toast = toast)
+                else { authRetry.reset(); nav.replace(Route.Login("ログインし直してください")) }
+                return@collect
+            }
             if (e.s("type") in listOf("servers", "resync")) namesTick++
             sink.handler?.invoke(e)
         }
@@ -114,9 +121,8 @@ fun AppRoot(openServer: String?) {
         } catch (_: Exception) { if (names == null) names = emptySet() /* 読めなければ前の名前のまま */ }
     }
     // 画面のキーかサーバー名の組が変わったときだけ、画面全体を作り直す
-    val renderKey = remember { object { var gen = 0; var last: Pair<String, Set<String>?>? = null } }
-    val vk = (pc?.id + ":" + routeKey(top)) to names
-    if (Logic.needsFullRender(renderKey.last, vk)) { renderKey.gen++; renderKey.last = vk }
+    val renderGen = remember { RenderGen() }
+    val gen = renderGen.next((pc?.id + ":" + routeKey(top)) to names)
 
     CompositionLocalProvider(
         LocalToast provides toast, LocalNav provides nav, LocalJobs provides jobs, LocalEventSink provides sink,
@@ -125,7 +131,7 @@ fun AppRoot(openServer: String?) {
         Box(Modifier.fillMaxSize().background(C.bg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 val screen: @Composable () -> Unit = {
-                    key(renderKey.gen) {
+                    key(gen) {
                         when (val r = top) {
                             Route.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
                             Route.PcList -> PcsScreen()

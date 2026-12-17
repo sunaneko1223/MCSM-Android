@@ -151,3 +151,23 @@ object Logic {
         old == null || old.first != new.first ||
             (new.first != "create" && old.second != null && new.second != null && old.second != new.second)
 }
+
+/** 画面全体を作り直す回数。毎回のキーを覚えるので、名前の組の初回読み込みを数えないのは 1 度だけ。 */
+class RenderGen {
+    var gen = 0
+        private set
+    private var last: Pair<String, Set<String>?>? = null
+
+    fun next(vk: Pair<String, Set<String>?>): Int {
+        if (Logic.needsFullRender(last, vk)) gen++
+        last = vk
+        return gen
+    }
+}
+
+/** 知らせの 401 で /status を確かめ直すのは PC ごとに 1 回まで(状態が ok でも 401 が続くときの空回りを止める)。 */
+class AuthRetry {
+    private val tried = HashSet<String?>()
+    fun shouldRecheck(pcId: String?): Boolean = tried.add(pcId)
+    fun reset() = tried.clear()
+}
