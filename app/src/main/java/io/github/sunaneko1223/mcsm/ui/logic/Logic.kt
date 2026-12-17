@@ -1,0 +1,124 @@
+package io.github.sunaneko1223.mcsm.ui.logic
+
+import io.github.sunaneko1223.mcsm.data.a
+import io.github.sunaneko1223.mcsm.data.bool
+import io.github.sunaneko1223.mcsm.data.enc
+import io.github.sunaneko1223.mcsm.data.o
+import io.github.sunaneko1223.mcsm.data.s
+import io.github.sunaneko1223.mcsm.data.strs
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 画面を触らない判断。Web 版 mcsm/web/logic.js と同じ結果にする(迷ったら JS が正)。 */
+object Logic {
+    data class Me(val name: String, val role: String, val owner: Boolean, val servers: List<String>)
+
+    private val LEVEL = mapOf("viewer" to 0, "operator" to 1, "admin" to 2)
+    private val NEED = mapOf("view" to 0, "operate" to 1, "admin" to 2)
+
+    /** ボタンを隠すだけ。最後に止めるのは PC。 */
+    fun can(me: Me?, need: String): Boolean {
+        val lv = LEVEL[me?.role ?: return false] ?: return false
+        if (need == "owner") return me.role == "admin" && me.owner
+        return lv >= (NEED[need] ?: 9)
+    }
+
+    /** (変えた項目, その元の値) */
+    fun changedOnly(orig: Map<String, Any?>, edit: Map<String, Any?>): Pair<Map<String, Any?>, Map<String, Any?>> {
+        val changes = LinkedHashMap<String, Any?>()
+        val base = LinkedHashMap<String, Any?>()
+        for ((k, v) in edit) {
+            if (orig[k] == v) continue
+            changes[k] = v
+            base[k] = orig[k]
+        }
+        return changes to base
+    }
+
+    fun ago(epochSec: Long, nowSec: Long): String {
+        val s = maxOf(0L, nowSec - epochSec)
+        return when {
+            s < 60 -> "たった今"
+            s < 3600 -> "${s / 60} 分前"
+            s < 86400 -> "${s / 3600} 時間前"
+            else -> "${s / 86400} 日前"
+        }
+    }
+
+    private fun isInternetIp(ip: String): Boolean {
+        val v4 = Regex("""^(\d+)\.(\d+)\.(\d+)\.(\d+)$""").find(ip)
+        if (v4 != null) {
+            val a = v4.groupValues[1].toInt(); val b = v4.groupValues[2].toInt()
+            return !(a == 10 || a == 127 || a == 0 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                (a == 169 && b == 254) || (a == 100 && b in 64..127))
+        }
+        if (!ip.contains(":")) return false
+        val h = ip.lowercase()
+        return !(h == "::1" || h == "::" || Regex("^fe[89ab]").containsMatchIn(h) || Regex("^f[cd]").containsMatchIn(h))
+    }
+
+    /** アドレスのあとに 家の中 / 家の外 / Tailscale / この PC */
+    fun whereText(ip: String): String {
+        val v4 = Regex("""^(\d+)\.(\d+)\.\d+\.\d+$""").find(ip)
+        val label = when {
+            (v4 == null && !ip.contains(":")) || ip == "0.0.0.0" || ip == "::" -> ""
+            Regex("^127\\.").containsMatchIn(ip) || ip == "::1" -> "この PC"
+            v4 != null && v4.groupValues[1].toInt() == 100 && v4.groupValues[2].toInt() in 64..127 -> "Tailscale"
+            isInternetIp(ip) -> "家の外"
+            else -> "家の中"
+        }
+        return if (label.isEmpty()) ip else "$ip($label)"
+    }
+
+    /** 最後と同じなら足さない。多ければ古いものを捨てる。元は変えない。 */
+    fun historyPush(list: List<String>, cmd: String, max: Int = 50): List<String> =
+        if (list.lastOrNull() == cmd) list else (list + cmd).takeLast(max)
+
+    private val INNER = listOf("dash" to "ダッシュボード", "console" to "コンソール", "players" to "プレイヤー",
+        "worlds" to "ワールド", "plugins" to "プラグイン", "backups" to "バックアップ",
+        "schedules" to "スケジュール", "settings" to "設定")
+
+    /** (キー, ラベル)。プロキシにはプレイヤーとワールドがない。 */
+    fun innerTabs(kind: String, proxy: Boolean, bds: Boolean, mods: Boolean): List<Pair<String, String>> =
+        INNER.filter { (k, _) -> !(proxy && (k == "players" || k == "worlds")) }.map { (k, label) ->
+            if (k != "plugins") k to label
+            else k to (if (bds || kind == "bds") "Addon" else if (mods) "Mod" else label)
+        }
+
+    fun listMeta(s: JsonObject): String {
+        val kind = listOf(s.o("kind").s("key"), s.o("info").s("version")).filter { it.isNotEmpty() }.joinToString(" ")
+        val port = (s["port"] as? JsonPrimitive)?.content?.takeIf { it != "null" && it != "0" } ?: "—"
+        return (if (kind.isNotEmpty()) "$kind ・ " else "") + "ポート $port"
+    }
+
+    fun listState(s: JsonObject): String {
+        if (s.bool("missing")) return "フォルダなし"
+        val n = s.a("online").size
+        return s.s("state_label") + if (n > 0) " ・ ${n}人" else ""
+    }
+
+    /** "start"|"stop"|"delete" の並び。 */
+    fun listButtons(s: JsonObject, me: Me?): List<String> {
+        val acts = s.strs("allowed_actions")
+        val run = if (!can(me, "operate")) null else if ("start" in acts) "start" else if ("stop" in acts) "stop" else null
+        val del = can(me, "admin") && !s.bool("missing") && s.s("state") in listOf("STOPPED", "CRASHED")
+        return listOfNotNull(run, if (del) "delete" else null)
+    }
+
+    /** 進めないときはその理由、進めるときは null。段 0=種類とバージョン、段 1=名前(空でないことだけ)。 */
+    fun nextStep(step: Int, draft: Map<String, String>): String? = when {
+        step == 0 && (draft["type"].isNullOrEmpty() || draft["version"].isNullOrEmpty()) -> "サーバーの種類を選んでください"
+        step == 1 && draft["name"].isNullOrBlank() -> "名前を入れてください"
+        else -> null
+    }
+
+    enum class ConflictKind { FIELDS, FILE, OTHER }
+
+    fun conflictKind(status: Int, body: JsonObject?): ConflictKind? {
+        if (status != 409) return null
+        if (body?.s("error") != "conflict") return ConflictKind.OTHER
+        return if (body.o("detail").a("keys").isNotEmpty()) ConflictKind.FIELDS else ConflictKind.FILE
+    }
+
+    fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
+}

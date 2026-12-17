@@ -1,0 +1,115 @@
+package io.github.sunaneko1223.mcsm.ui.logic
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LogicTest {
+    private fun j(s: String) = Json.parseToJsonElement(s).jsonObject
+
+    @Test fun canRespectsRoles() {
+        val op = Logic.Me("a", "operator", false, listOf("*"))
+        assertTrue(Logic.can(op, "operate")); assertFalse(Logic.can(op, "admin")); assertFalse(Logic.can(op, "owner"))
+        assertTrue(Logic.can(Logic.Me("o", "admin", true, listOf("*")), "owner")); assertFalse(Logic.can(null, "view"))
+        assertFalse(Logic.can(Logic.Me("a", "admin", false, listOf("*")), "owner"))
+        assertTrue(Logic.can(Logic.Me("v", "viewer", false, listOf()), "view"))
+        assertFalse(Logic.can(Logic.Me("v", "viewer", false, listOf()), "operate"))
+        assertFalse(Logic.can(Logic.Me("x", "weird", false, listOf()), "view"))
+    }
+
+    @Test fun changedOnlyReturnsBase() {
+        val (c, b) = Logic.changedOnly(mapOf("motd" to "a", "pvp" to "true"), mapOf("motd" to "b", "pvp" to "true"))
+        assertEquals(mapOf("motd" to "b"), c); assertEquals(mapOf("motd" to "a"), b)
+    }
+
+    @Test fun conflictKinds() {
+        val f = j("""{"error":"conflict","detail":{"keys":["motd"],"last":null}}""")
+        val e = j("""{"error":"conflict","detail":{}}""")
+        val o = j("""{"error":"not_allowed","message":"x"}""")
+        assertEquals(Logic.ConflictKind.FIELDS, Logic.conflictKind(409, f))
+        assertEquals(Logic.ConflictKind.FILE, Logic.conflictKind(409, e))
+        assertEquals(Logic.ConflictKind.OTHER, Logic.conflictKind(409, o))
+        assertEquals(Logic.ConflictKind.OTHER, Logic.conflictKind(409, null))
+        assertNull(Logic.conflictKind(400, f))
+    }
+
+    @Test fun serverPathEncodes() {
+        assertEquals("/servers/my%20world%2F%25/start", Logic.serverPath("my world/%", "/start"))
+        assertEquals("/servers/%E3%81%82", Logic.serverPath("あ"))
+    }
+
+    @Test fun innerTabsHideForProxy() {
+        assertEquals(listOf("dash", "console", "players", "worlds", "plugins", "backups", "schedules", "settings"),
+            Logic.innerTabs("paper", false, false, false).map { it.first })
+        assertFalse(Logic.innerTabs("velocity", true, false, false).any { it.first == "players" || it.first == "worlds" })
+        assertEquals("Addon", Logic.innerTabs("bds", false, true, false).first { it.first == "plugins" }.second)
+        assertEquals("Mod", Logic.innerTabs("fabric", false, false, true).first { it.first == "plugins" }.second)
+        assertEquals("プラグイン", Logic.innerTabs("paper", false, false, false).first { it.first == "plugins" }.second)
+    }
+
+    @Test fun historyPushCapsAndSkipsRepeat() {
+        assertEquals(listOf("a"), Logic.historyPush(listOf("a"), "a"))
+        assertEquals(listOf("a", "b"), Logic.historyPush(listOf("a"), "b"))
+        val full = (1..50).map { "c$it" }
+        val next = Logic.historyPush(full, "new")
+        assertEquals(50, next.size); assertEquals("c2", next.first()); assertEquals("new", next.last())
+    }
+
+    @Test fun agoWording() {
+        assertEquals("たった今", Logic.ago(100, 159))
+        assertEquals("たった今", Logic.ago(200, 100))
+        assertEquals("1 分前", Logic.ago(0, 60))
+        assertEquals("59 分前", Logic.ago(0, 3599))
+        assertEquals("1 時間前", Logic.ago(0, 3600))
+        assertEquals("23 時間前", Logic.ago(0, 86399))
+        assertEquals("1 日前", Logic.ago(0, 86400))
+    }
+
+    @Test fun whereTextKinds() {
+        assertEquals("127.0.0.1(この PC)", Logic.whereText("127.0.0.1"))
+        assertEquals("::1(この PC)", Logic.whereText("::1"))
+        assertEquals("192.168.1.5(家の中)", Logic.whereText("192.168.1.5"))
+        assertEquals("100.64.0.1(Tailscale)", Logic.whereText("100.64.0.1"))
+        assertEquals("8.8.8.8(家の外)", Logic.whereText("8.8.8.8"))
+        assertEquals("fe80::1(家の中)", Logic.whereText("fe80::1"))
+        assertEquals("0.0.0.0", Logic.whereText("0.0.0.0"))
+        assertEquals("", Logic.whereText(""))
+    }
+
+    @Test fun listButtonsByRole() {
+        val stopped = j("""{"state":"STOPPED","allowed_actions":["start"]}""")
+        val running = j("""{"state":"RUNNING","allowed_actions":["stop"]}""")
+        val missing = j("""{"state":"STOPPED","missing":true,"allowed_actions":["start"]}""")
+        val viewer = Logic.Me("v", "viewer", false, listOf("*"))
+        val op = Logic.Me("o", "operator", false, listOf("*"))
+        val ad = Logic.Me("a", "admin", false, listOf("*"))
+        assertEquals(emptyList<String>(), Logic.listButtons(stopped, viewer))
+        assertEquals(listOf("start"), Logic.listButtons(stopped, op))
+        assertEquals(listOf("start", "delete"), Logic.listButtons(stopped, ad))
+        assertEquals(listOf("stop"), Logic.listButtons(running, ad))
+        assertEquals(listOf("start"), Logic.listButtons(missing, ad))
+        assertEquals(emptyList<String>(), Logic.listButtons(stopped, null))
+    }
+
+    @Test fun listMetaAndState() {
+        assertEquals("paper 1.21 ・ ポート 25565", Logic.listMeta(j("""{"kind":{"key":"paper"},"info":{"version":"1.21"},"port":25565}""")))
+        assertEquals("ポート —", Logic.listMeta(j("""{}""")))
+        assertEquals("フォルダなし", Logic.listState(j("""{"missing":true,"state_label":"停止中"}""")))
+        assertEquals("稼働中 ・ 2人", Logic.listState(j("""{"state_label":"稼働中","online":["a","b"]}""")))
+        assertEquals("停止中", Logic.listState(j("""{"state_label":"停止中"}""")))
+    }
+
+    @Test fun nextStepNeedsName() {
+        assertNotNull(Logic.nextStep(1, mapOf("name" to "")))
+        assertNotNull(Logic.nextStep(1, mapOf("name" to "   ")))
+        assertNotNull(Logic.nextStep(1, emptyMap()))
+        assertNull(Logic.nextStep(1, mapOf("name" to "a")))
+        assertNotNull(Logic.nextStep(0, mapOf("type" to "paper")))
+        assertNull(Logic.nextStep(0, mapOf("type" to "paper", "version" to "1.21")))
+    }
+}
