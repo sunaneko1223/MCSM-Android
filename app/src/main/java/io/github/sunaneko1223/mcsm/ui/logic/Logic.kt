@@ -145,7 +145,9 @@ object Logic {
     fun startRoute(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, lastPcId: String?): String =
         pcs.firstOrNull { it.id == lastPcId }?.id ?: "pcs"
 
-    /** 画面全体を作り直すか。(画面のキー, サーバー名の組)。作成画面は名前の組を見ない(書きかけが消えるため)。 */
-    fun needsFullRender(old: Pair<String, Set<String>>?, new: Pair<String, Set<String>>): Boolean =
-        old == null || old.first != new.first || (new.first != "create" && old.second != new.second)
+    /** 画面全体を作り直すか。(画面のキー, サーバー名の組)。作成画面は名前の組を見ない(書きかけが消えるため)。
+     *  名前の組が null(まだ読んでいない)なら、最初に読めたときは変化に数えない。 */
+    fun needsFullRender(old: Pair<String, Set<String>?>?, new: Pair<String, Set<String>?>): Boolean =
+        old == null || old.first != new.first ||
+            (new.first != "create" && old.second != null && new.second != null && old.second != new.second)
 }

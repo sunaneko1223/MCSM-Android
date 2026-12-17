@@ -211,6 +211,11 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
         val ws = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         val req = builder(ws, "/web/api/events").build()
         val sock = http.newWebSocket(req, object : WebSocketListener() {
+            // PC は最初に何も送らないので、開いたことを印で知らせる(Web版の ws.onopen)
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                trySend(OPEN_EVENT)
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching { JsonCodec.parseToJsonElement(text).jsonObject }.getOrNull()?.let { trySend(it) }
             }
@@ -220,11 +225,14 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                close(t)
+                close(if (response?.code == 401) ApiException(401, "auth", "ログインし直してください") else t)
             }
         })
         awaitClose { sock.close(1000, null) }
     }
 }
+
+/** events() が、つながった瞬間に流す印。画面には渡さない。 */
+val OPEN_EVENT: JsonObject = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("open")) }
 
 fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")

@@ -94,12 +94,16 @@ fun AppRoot(openServer: String?) {
     var namesTick by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         session.events.collect { e ->
+            if (e.s("type") == "auth") { checkAuth(nav, toast = toast); return@collect } // 知らせが 401: その PC のログインへ
             if (e.s("type") in listOf("servers", "resync")) namesTick++
             sink.handler?.invoke(e)
         }
     }
     val top = nav.top
-    var names by remember(pc?.id) { mutableStateOf(emptySet<String>()) }
+    // PC が替わったら、前の PC の作業を帯から消す(どの道から替わっても)
+    LaunchedEffect(pc?.id) { jobs.switchPc(pc?.id) }
+    // null = まだ読んでいない
+    var names by remember(pc?.id) { mutableStateOf<Set<String>?>(null) }
     val inShell = top.inShell()
     LaunchedEffect(pc?.id, namesTick, inShell) {
         if (!inShell) return@LaunchedEffect
@@ -107,16 +111,16 @@ fun AppRoot(openServer: String?) {
             names = session.api!!.get("/servers").arr().map { it.obj().s("name") }.toCollection(LinkedHashSet())
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) { /* 前の名前のまま */ }
+        } catch (_: Exception) { if (names == null) names = emptySet() /* 読めなければ前の名前のまま */ }
     }
     // 画面のキーかサーバー名の組が変わったときだけ、画面全体を作り直す
-    val renderKey = remember { object { var gen = 0; var last: Pair<String, Set<String>>? = null } }
-    val vk = routeKey(top) to names
+    val renderKey = remember { object { var gen = 0; var last: Pair<String, Set<String>?>? = null } }
+    val vk = (pc?.id + ":" + routeKey(top)) to names
     if (Logic.needsFullRender(renderKey.last, vk)) { renderKey.gen++; renderKey.last = vk }
 
     CompositionLocalProvider(
         LocalToast provides toast, LocalNav provides nav, LocalJobs provides jobs, LocalEventSink provides sink,
-        LocalServerNames provides names,
+        LocalServerNames provides (names ?: emptySet()),
     ) {
         Box(Modifier.fillMaxSize().background(C.bg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -130,7 +134,7 @@ fun AppRoot(openServer: String?) {
                             is Route.Signup -> SignupScreen(r.invite)
                             is Route.Waiting -> WaitingScreen(r.code, r.kind)
                             Route.Banned -> BannedScreen()
-                            Route.Dash -> LaunchedEffect(Unit) { nav.openDash(names) }
+                            Route.Dash -> names?.let { n -> LaunchedEffect(Unit) { nav.openDash(n) } } // 名前を読むまで待つ
                             Route.List -> ServerListScreen()
                             is Route.Server -> ServerScreen(r.name)
                             Route.Create -> CreateScreen()

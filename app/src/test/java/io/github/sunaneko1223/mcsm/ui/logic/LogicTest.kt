@@ -157,4 +157,10 @@ class LogicTest {
         assertTrue(Logic.needsFullRender("list" to setOf("a"), "create" to setOf("a")))
         assertTrue(Logic.needsFullRender(null, "list" to setOf("a")))
     }
+
+    @Test fun firstNameLoadIsNotAChange() {
+        assertFalse(Logic.needsFullRender("list" to null, "list" to setOf("a")))
+        assertTrue(Logic.needsFullRender("list" to null, "server" to setOf("a")))
+        assertTrue(Logic.needsFullRender(null, "list" to null))
+    }
 }

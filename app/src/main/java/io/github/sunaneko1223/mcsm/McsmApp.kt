@@ -112,6 +112,7 @@ class Session(val store: Store) {
     fun restartEvents() {
         paused = false
         eventJob?.cancel()
+        connected.value = false // 前の PC の「つながっている」を引き継がない
         val a = api ?: return
         eventJob = scope.launch {
             var wait = 1000L
@@ -122,11 +123,11 @@ class Session(val store: Store) {
                         connected.value = true
                         if (down) { down = false; _events.emit(resyncEvent()) } // 切れていた間の変化を画面に読み直させる
                         wait = 1000L
-                        _events.emit(it)
+                        if (it !== io.github.sunaneko1223.mcsm.data.OPEN_EVENT) _events.emit(it)
                     }
                 } catch (e: ApiException) {
                     connected.value = false
-                    if (e.status == 401) return@launch
+                    if (e.status == 401) { _events.emit(authEvent()); return@launch } // AppRoot がログインの画面に回す
                 } catch (_: Exception) {
                     connected.value = false
                 }
@@ -137,6 +138,8 @@ class Session(val store: Store) {
             }
         }
     }
+
+    private fun authEvent() = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("auth")) }
 
     private fun resyncEvent() = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }
 

@@ -14,7 +14,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,24 +30,25 @@ import kotlinx.coroutines.launch
 fun rememberPcPicker(): (Pc, () -> Unit) -> Unit {
     val nav = LocalNav.current
     val jobs = LocalJobs.current
-    val scope = rememberCoroutineScope()
     val session = McsmApp.instance.session
     return { p, done ->
-        if (session.pc.value?.id != p.id) jobs.switchPc()
+        jobs.switchPc(p.id)
         session.select(p)
         done()
-        scope.launch { checkAuth(nav) }
+        // シートと一緒に消えないよう、アプリの scope で確かめる
+        session.scope.launch { checkAuth(nav) }
     }
 }
 
 /** PC の一覧(名前・アドレス・最後に使った日)と「PC を追加」。画面とシートで同じものを使う。 */
 @Composable
-fun PcRows(onPick: (Pc) -> Unit, onAdd: () -> Unit, onForget: (() -> Unit)? = null) {
+fun PcRows(onPick: (Pc) -> Unit, onAdd: () -> Unit) {
     val session = McsmApp.instance.session
     val pc by session.pc.collectAsState()
     var pcs by remember { mutableStateOf(McsmApp.instance.store.pcs) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     val jobs = LocalJobs.current
+    val nav = LocalNav.current
     ConfirmDialog(confirm) { confirm = null }
     val now = System.currentTimeMillis() / 1000
     Btn("＋ PC を追加(QR を読む)", Modifier.fillMaxWidth(), Kind.PRIMARY, onClick = onAdd)
@@ -65,10 +65,13 @@ fun PcRows(onPick: (Pc) -> Unit, onAdd: () -> Unit, onForget: (() -> Unit)? = nu
                 }
                 SmallBtn("外す", danger = true) {
                     confirm = Confirm("PC を外す", "${p.name} をこのアプリから外します(PC の MCSM には何もしません)。", "外す", true) {
-                        if (p.id == pc?.id) jobs.switchPc()
+                        val wasCurrent = p.id == pc?.id
                         session.forget(p.id)
                         pcs = McsmApp.instance.store.pcs
-                        onForget?.invoke()
+                        if (wasCurrent) {
+                            jobs.switchPc(session.pc.value?.id)
+                            nav.replace(Route.PcList) // 使っていた PC を外したら、PC の一覧から選び直す
+                        }
                     }
                 }
             }

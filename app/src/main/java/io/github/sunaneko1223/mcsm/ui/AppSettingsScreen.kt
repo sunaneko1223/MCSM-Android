@@ -97,8 +97,10 @@ fun AppSettingsScreen() {
                 SetRow("基本設定", "PC の起動時の動き・サーバーの置き場所などは PC で変えます") {}
                 Divider()
                 SetRow("Java", "入っている Java を見る", onClick = { if (can("admin")) nav.go(Route.Java) else toast("管理者だけが見られます") }) { Muted("›", size = 18) }
-                Divider()
-                SetRow("API & Remote", "アカウント・端末・招待リンク", onClick = { nav.replace(Route.Remote) }) { Muted("›", size = 18) }
+                if (can("owner")) {
+                    Divider()
+                    SetRow("API & Remote", "アカウント・端末・招待リンク", onClick = { nav.replace(Route.Remote) }) { Muted("›", size = 18) }
+                }
                 Divider()
                 SetRow("アプリについて", "MCSM Android ${BuildConfig.VERSION_NAME} ・ MIT License") {}
             }

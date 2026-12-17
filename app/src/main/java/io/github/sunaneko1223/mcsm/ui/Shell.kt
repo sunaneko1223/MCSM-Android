@@ -109,7 +109,8 @@ fun Shell(route: Route, content: @Composable () -> Unit) {
     LaunchedEffect(online, visible, pc?.id) {
         while (online && visible) {
             try {
-                jobs.mergeRemote(session.api!!.get("/jobs").obj().get("jobs").arr().map { it.obj() })
+                val id = pc?.id
+                jobs.mergeRemote(id, session.api!!.get("/jobs").obj().get("jobs").arr().map { it.obj() })
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) { /* つながらない間は、前の表示のまま */ }

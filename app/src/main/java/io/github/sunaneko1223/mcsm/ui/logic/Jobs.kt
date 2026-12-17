@@ -15,6 +15,7 @@ class JobsState {
     private val _items = MutableStateFlow<List<JobItem>>(emptyList())
     val items: StateFlow<List<JobItem>> = _items
     private val cancels = HashMap<String, () -> Unit>()
+    private var pc: String? = null
 
     fun startLocal(id: String, label: String, cancel: () -> Unit) {
         synchronized(cancels) { cancels[id] = cancel }
@@ -30,16 +31,19 @@ class JobsState {
         change(id) { it.copy(label = message, state = if (ok) "done" else "failed", percent = if (ok) 100 else it.percent) }
     }
 
-    /** PC の /jobs。動いているものだけ残し、この端末の送信は消さない。 */
-    fun mergeRemote(jobs: List<JsonObject>) {
+    /** PC の /jobs。動いているものだけ残し、この端末の送信は消さない。forPc は聞いた PC(切り替えたあとに届いた前の PC の答えは捨てる)。 */
+    fun mergeRemote(forPc: String?, jobs: List<JsonObject>) {
+        if (forPc != pc) return
         val remote = jobs.filter { it.s("state") == "running" }.map {
             JobItem(it.s("id"), "${it.s("name")}: ${it.s("stage").ifEmpty { "作業中" }}", it.int("percent"), "running", false)
         }
         _items.update { cur -> cur.filter { it.local } + remote }
     }
 
-    /** PC を替えるとき: 送信中のものをやめ、前の PC の作業は消す。 */
-    fun switchPc() {
+    /** PC を替えるとき: 送信中のものをやめ、前の PC の作業は消す。同じ PC なら何もしない。 */
+    fun switchPc(to: String?) {
+        if (to == pc) return
+        pc = to
         val running = _items.value.filter { it.local && it.state == "running" }
         for (j in running) synchronized(cancels) { cancels.remove(j.id) }?.invoke()
         _items.update { cur -> cur.filter { it.local }.map { if (it.state == "running") it.copy(state = "cancelled", label = "やめました", percent = null) else it } }
@@ -48,6 +52,7 @@ class JobsState {
     /** 終わったもの(完了・失敗・やめた)を帯から消す。 */
     fun dismissFinished() = _items.update { cur -> cur.filter { it.state == "running" } }
 
+    /** 動いているものだけ変える(やめた・終わったものは最初の結果のまま)。 */
     private fun change(id: String, f: (JobItem) -> JobItem) =
-        _items.update { cur -> cur.map { if (it.id == id) f(it) else it } }
+        _items.update { cur -> cur.map { if (it.id == id && it.state == "running") f(it) else it } }
 }
