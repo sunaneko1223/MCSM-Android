@@ -52,11 +52,24 @@ class Session(val store: Store) {
     private var paused = false
 
     private fun make(pc: Pc) = Api(pc) { changed ->
-        store.upsert(changed)
-        if (_pc.value?.id == changed.id) _pc.value = changed
+        val old = store.pcs.firstOrNull { it.id == changed.id }
+        val m = store.mergeFromApi(changed) ?: return@Api
+        if (_pc.value?.id == m.id) _pc.value = m
+        if (m.notify && m.token != old?.token) applyNotify() // ログインして鍵がそろったら通知を始める
+    }
+
+    /** 通知の受け方を PC の一覧に合わせ直す(PC の追加・削除・通知の切り替えのあとに呼ぶ)。 */
+    fun applyNotify() = Notifier.applyMode(McsmApp.instance)
+
+    /** PC ごとの通知のオン・オフ。 */
+    fun setNotify(id: String, on: Boolean) {
+        store.update(id) { it.copy(notify = on) }
+        if (_pc.value?.id == id) _pc.value = store.pcs.firstOrNull { it.id == id }
+        applyNotify()
     }
 
     fun select(pc: Pc) {
+        val isNew = store.pcs.none { it.id == pc.id }
         val used = pc.copy(lastUsed = System.currentTimeMillis())
         store.upsert(used)
         store.currentId = used.id
@@ -64,6 +77,7 @@ class Session(val store: Store) {
         _pc.value = used
         api = make(used)
         restartEvents()
+        if (isNew) applyNotify()
     }
 
     fun forget(id: String) {
@@ -72,6 +86,7 @@ class Session(val store: Store) {
         _pc.value = next
         api = next?.let { make(it) }
         restartEvents()
+        applyNotify()
     }
 
     fun saveAccount(name: String, role: String, owner: Boolean) {

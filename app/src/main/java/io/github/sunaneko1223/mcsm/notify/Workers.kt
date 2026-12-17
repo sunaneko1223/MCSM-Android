@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -52,7 +54,9 @@ class EventService : Service() {
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, Notifier.SERVICE_ID, n, type)
-        if (job?.isActive != true) job = scope.launch { loop() }
+        // 呼ばれるたびに、今の PC の一覧でつなぎ直す(通知のオン・オフや PC の追加・削除を反映)
+        job?.cancel()
+        job = scope.launch { loop() }
         return START_STICKY
     }
 
@@ -60,17 +64,16 @@ class EventService : Service() {
         val store = McsmApp.instance.store
         val targets = Logic.notifyTargets(store.pcs).filter { it.token.isNotEmpty() }
         if (targets.isEmpty()) { stopSelf(); return }
-        // PC ごとにつなぐ。つなぎ直しの待ち方は PC ごとに別
-        val jobs = targets.map { t -> scope.launch { loopPc(store, t.id) } }
-        jobs.forEach { it.join() }
+        // PC ごとにつなぐ。つなぎ直しの待ち方は PC ごとに別。job を止めれば全部止まる
+        coroutineScope { targets.forEach { t -> launch { loopPc(store, t.id) } } }
         stopSelf()
     }
 
     private suspend fun loopPc(store: Store, pcId: String) {
         var wait = 2000L
-        while (scope.isActive) {
+        while (currentCoroutineContext().isActive) {
             val pc = store.pcs.firstOrNull { it.id == pcId && it.notify } ?: break
-            val api = Api(pc) { store.upsert(it) }
+            val api = Api(pc) { store.mergeFromApi(it) }
             try {
                 api.events().collect {
                     wait = 2000L
@@ -108,7 +111,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     private suspend fun checkPc(store: Store, pc: Pc) {
-        val api = Api(pc) { store.upsert(it) }
+        val api = Api(pc) { store.mergeFromApi(it) }
         val settings = store.notify
         val servers = api.get("/servers").arr().map { it.obj() }
         val now = servers.associate { s ->

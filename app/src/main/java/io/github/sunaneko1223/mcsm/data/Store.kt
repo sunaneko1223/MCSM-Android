@@ -70,6 +70,13 @@ class Store(context: Context) {
         pcs = pcs.map { if (it.id == id) f(it) else it }
     }
 
+    /** Api からの変更を、今保存されている PC に重ねて保存する。重ねた結果を返す(PC が消えていたら null)。 */
+    fun mergeFromApi(changed: Pc): Pc? {
+        val m = Logic.mergeApiChange(pcs.firstOrNull { it.id == changed.id }, changed) ?: return null
+        update(m.id) { m }
+        return m
+    }
+
     var notify: NotifySettings
         get() = sp.getString("notify", null)?.let { runCatching { json.decodeFromString<NotifySettings>(it) }.getOrNull() } ?: NotifySettings()
         set(v) = sp.edit().putString("notify", json.encodeToString(v)).apply()

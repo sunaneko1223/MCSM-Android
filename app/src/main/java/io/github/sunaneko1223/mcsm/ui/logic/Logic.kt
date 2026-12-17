@@ -129,6 +129,10 @@ object Logic {
         return pcs.map { if (it.id == id) it.copy(notify = true) else it }
     }
 
+    /** Api が変えるのはアドレスの順・鍵・PC の印だけ。そこだけ今保存されている PC に重ねる(消した PC は戻さない)。 */
+    fun mergeApiChange(stored: io.github.sunaneko1223.mcsm.data.Pc?, changed: io.github.sunaneko1223.mcsm.data.Pc) =
+        stored?.copy(urls = changed.urls, token = changed.token, pcId = changed.pcId)
+
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest

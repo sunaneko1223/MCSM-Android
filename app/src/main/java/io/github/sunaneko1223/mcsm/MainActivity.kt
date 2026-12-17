@@ -21,11 +21,12 @@ class MainActivity : ComponentActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        // 通知から開いたときは、その PC に切り替えてからサーバーを開く
-        intent?.getStringExtra(Notifier.EXTRA_PC)?.let { id ->
+        // 通知から開いたときは、その PC に切り替えてからサーバーを開く(画面を回しただけのときはしない)
+        val fresh = savedInstanceState == null
+        if (fresh) intent?.getStringExtra(Notifier.EXTRA_PC)?.let { id ->
             McsmApp.instance.store.pcs.firstOrNull { it.id == id }?.let { McsmApp.instance.session.select(it) }
         }
-        val openServer = intent?.getStringExtra(Notifier.EXTRA_SERVER)
+        val openServer = if (fresh) intent?.getStringExtra(Notifier.EXTRA_SERVER) else null
         setContent { McsmTheme { AppRoot(openServer) } }
     }
 

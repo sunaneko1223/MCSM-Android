@@ -121,4 +121,17 @@ class LogicTest {
         assertEquals(listOf(false, true), Logic.migrateNotify(listOf(a, b.copy(notify = true)), "a").map { it.notify })
         assertTrue(Logic.migrateNotify(emptyList(), null).isEmpty())
     }
+
+    @Test fun mergeApiChangeKeepsNewerNotifyAndOwner() {
+        val captured = io.github.sunaneko1223.mcsm.data.Pc("a", "A", listOf("x"), token = "t1")
+        val stored = captured.copy(notify = true, owner = true, name = "PC")
+        val changed = captured.copy(urls = listOf("y", "x"), token = "t2", pcId = "p")
+        val m = Logic.mergeApiChange(stored, changed)!!
+        assertEquals(listOf("y", "x"), m.urls)
+        assertEquals("t2", m.token)
+        assertEquals("p", m.pcId)
+        assertTrue(m.notify && m.owner)
+        assertEquals("PC", m.name)
+        assertNull(Logic.mergeApiChange(null, changed)) // 消した PC は戻さない
+    }
 }
