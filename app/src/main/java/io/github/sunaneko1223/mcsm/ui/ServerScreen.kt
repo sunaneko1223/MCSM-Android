@@ -102,6 +102,13 @@ fun ServerScreen(name: String, tabKey: String = "dash") {
             if (s == null) { McsmApp.instance.store.lastServer = null; nav.back() }
         }
     }
+    // 他の端末で消された・名前を変えられたら、一覧へ戻る(名前の組で一度見えてから消えたときだけ)
+    val names = LocalServerNames.current
+    var seen by remember(name) { mutableStateOf(false) }
+    LaunchedEffect(name, names) {
+        if (name in names) seen = true
+        else if (seen) { toast("このサーバーはなくなりました"); McsmApp.instance.store.lastServer = null; nav.replace(Route.List) }
+    }
     OnEvent { e -> if (e.s("type") == "resync" || e.s("server") == name) hub.tryEmit(e) }
     LaunchedEffect(hub) {
         hub.filter { it.s("type") in HEAD_EVENTS }.collectLatest { delay(250); tick++ } // 続けて来たら最後の 1 回だけ
@@ -182,7 +189,7 @@ private fun StateButtons(s: JsonObject, reload: () -> Unit) {
 private fun UpdateCard(s: JsonObject, tick: Int) {
     val name = s.s("name")
     var u by remember(name) { mutableStateOf<JsonObject?>(null) }
-    suspend fun load() { u = runCatching { api().get(sp(name) + "/bds-update").obj() }.getOrNull() }
+    suspend fun load() { u = try { api().get(sp(name) + "/bds-update").obj() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } }
     LaunchedEffect(name, s.s("state"), tick) { load() } // アップデートの間は止まって動き直す
     val run = rememberRunner()
     var confirm by remember { mutableStateOf<Confirm?>(null) }

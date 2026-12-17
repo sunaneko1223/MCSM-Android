@@ -33,10 +33,11 @@ class LiveLogicTest {
         assertTrue(Logic.consoleShows("ERROR", "ALL", "x", ""))
     }
 
-    @Test fun consoleDropKeepsAtMost3000() {
+    @Test fun consoleDropBatchesOver3500BackTo3000() {
         assertEquals(0, Logic.consoleDrop(3000))
-        assertEquals(1, Logic.consoleDrop(3001))
-        assertEquals(500, Logic.consoleDrop(3500))
+        assertEquals(0, Logic.consoleDrop(3001))
+        assertEquals(0, Logic.consoleDrop(3500))
+        assertEquals(501, Logic.consoleDrop(3501))
     }
 
     @Test fun fmtUptimeLikeWeb() {

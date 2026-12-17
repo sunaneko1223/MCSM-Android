@@ -114,8 +114,8 @@ object Logic {
 
     const val CONSOLE_MAX = 3000
 
-    /** 行が増えたとき、先頭から捨てる数(最大 3000 行まで)。 */
-    fun consoleDrop(size: Int, max: Int = CONSOLE_MAX): Int = maxOf(0, size - max)
+    /** 行が増えたとき、先頭から捨てる数。毎行ではなく、3500 を超えたらまとめて 3000 に戻す(Web と同じ)。 */
+    fun consoleDrop(size: Int, max: Int = CONSOLE_MAX): Int = if (size > max + 500) size - max else 0
 
     // ---- ダッシュボード ----
     /** 稼働時間(Windows 版の fmt_uptime と同じ)。秒は UNIX 時刻。 */
@@ -249,11 +249,12 @@ object Logic {
     fun startRoute(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, lastPcId: String?): String =
         pcs.firstOrNull { it.id == lastPcId }?.id ?: "pcs"
 
-    /** 画面全体を作り直すか。(画面のキー, サーバー名の組)。作成画面は名前の組を見ない(書きかけが消えるため)。
+    /** 画面全体を作り直すか。(画面のキー, サーバー名の組)。作成画面とサーバー画面は名前の組を見ない(書きかけ・フォーカスが消えるため)。
+     *  キーは "PC の id:" が前につくことがある。
      *  名前の組が null(まだ読んでいない)なら、最初に読めたときは変化に数えない。 */
     fun needsFullRender(old: Pair<String, Set<String>?>?, new: Pair<String, Set<String>?>): Boolean =
         old == null || old.first != new.first ||
-            (new.first != "create" && old.second != null && new.second != null && old.second != new.second)
+            (!(":" + new.first).let { it.endsWith(":create") || ":server:" in it } && old.second != null && new.second != null && old.second != new.second)
 }
 
 /** 画面全体を作り直す回数。毎回のキーを覚えるので、名前の組の初回読み込みを数えないのは 1 度だけ。 */

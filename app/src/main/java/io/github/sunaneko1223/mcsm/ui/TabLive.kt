@@ -151,7 +151,7 @@ fun DashboardTab(server: JsonObject) {
     // 離れたら止まる。5 秒ごとにサーバーの様子、10 秒ごとにグラフ
     PollWhileShown(name, every = STATS_EVERY) {
         update(api().get(sp(name)).obj())
-        if (admin) sys = runCatching { api().get("/system").obj() }.getOrNull() // PC 全体は管理者だけ見られる
+        if (admin) sys = try { api().get("/system").obj() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } // PC 全体は管理者だけ見られる
     }
     PollWhileShown(name, monRange, every = MON_EVERY) {
         val rng = monRange
@@ -274,7 +274,8 @@ fun ConsoleTab(server: JsonObject) {
     var query by remember { mutableStateOf("") }
     var follow by remember { mutableStateOf(true) }
     // 打ちかけのコマンド・履歴の位置は、この画面の中だけで持つ。知らせ・読み直し・つなぎ直しでは作り直さない
-    var cmd by remember(name) { mutableStateOf(drafts[name] ?: "") }
+    val draftKey = McsmApp.instance.session.pc.value?.id + ":" + name // 別の PC の同名サーバーと混ぜない
+    var cmd by remember(draftKey) { mutableStateOf(drafts[draftKey] ?: "") }
     var hist by remember { mutableStateOf(store.cmdHistory) }
     var pos by remember { mutableStateOf(hist.size) }
     var draft by remember { mutableStateOf("") }
@@ -310,7 +311,7 @@ fun ConsoleTab(server: JsonObject) {
         }
     }
 
-    fun setCmd(v: String) { cmd = v; drafts[name] = v }
+    fun setCmd(v: String) { cmd = v; drafts[draftKey] = v }
     fun go() {
         val t = cmd.trim()
         if (t.isEmpty() || !online || !canSend) return

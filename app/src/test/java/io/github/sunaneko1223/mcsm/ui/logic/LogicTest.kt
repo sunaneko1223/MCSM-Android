@@ -163,6 +163,9 @@ class LogicTest {
         assertFalse(Logic.needsFullRender("list" to setOf("a"), "list" to setOf("a")))
         assertTrue(Logic.needsFullRender("list" to setOf("a"), "list" to setOf("a", "b")))
         assertFalse(Logic.needsFullRender("create" to setOf("a"), "create" to setOf("a", "b")))
+        assertFalse(Logic.needsFullRender("pc:server:x" to setOf("x"), "pc:server:x" to setOf("x", "b")))
+        assertFalse(Logic.needsFullRender("pc:create" to setOf("a"), "pc:create" to setOf("a", "b")))
+        assertTrue(Logic.needsFullRender("pc:server:x" to setOf("x"), "pc:server:y" to setOf("x")))
         assertTrue(Logic.needsFullRender("list" to setOf("a"), "create" to setOf("a")))
         assertTrue(Logic.needsFullRender(null, "list" to setOf("a")))
     }
