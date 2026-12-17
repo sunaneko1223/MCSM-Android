@@ -276,6 +276,7 @@ fun SignupScreen(invite: String) {
         try {
             val o = api.auth("GET", "/invite/$invite").obj()
             api.rememberPcId(o.s("pc_id"))
+            McsmApp.instance.session.addUrls(emptyList(), o.s("pc")) // 初めての PC でも IP ではなく PC の名前を出す
             if (o.bool("ok")) info = o else bad = ""
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -289,7 +290,7 @@ fun SignupScreen(invite: String) {
         when {
             bad != null -> InviteBad(bad)
             i == null -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
-            form -> SignupForm(invite)
+            form -> SignupForm(invite) { bad = "" }
             else -> InviteInfo(i) { form = true }
         }
     }
@@ -321,7 +322,7 @@ private fun InviteInfo(info: JsonObject, onStart: () -> Unit) {
 }
 
 @Composable
-private fun SignupForm(invite: String) {
+private fun SignupForm(invite: String, onBadInvite: () -> Unit) {
     val nav = LocalNav.current
     val run = rememberRunner()
     var name by remember { mutableStateOf("") }
@@ -348,7 +349,7 @@ private fun SignupForm(invite: String) {
             busy = false
             when ((e as? ApiException)?.code) {
                 "banned" -> nav.replace(Route.Banned)
-                "bad_invite" -> nav.replace(Route.Signup(invite)) // 読み直すと「使えません」の画面になる
+                "bad_invite" -> onBadInvite() // 同じ Route への replace は画面が変わらないので、親に「使えない招待」を出させる
                 "name_taken" -> taken = e.message ?: ""
                 else -> err = e.message ?: "作れませんでした"
             }

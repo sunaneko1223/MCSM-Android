@@ -180,6 +180,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
     try {
         val st = api.auth("GET", "/status").obj()
         api.rememberPcId(st.s("pc_id")) // 招待を使わずにつないだ PC でも、次のログインから端末の印を送る
+        session.addUrls(emptyList(), st.s("pc")) // ログイン・許可待ちの画面でも IP ではなく PC の名前を出す
         when (st.s("state")) {
             "ok" -> {
                 val acc = st["account"].obj()
