@@ -16,6 +16,9 @@ import io.github.sunaneko1223.mcsm.R
 import io.github.sunaneko1223.mcsm.data.Api
 import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.JsonCodec
+import io.github.sunaneko1223.mcsm.data.Pc
+import io.github.sunaneko1223.mcsm.data.Store
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import io.github.sunaneko1223.mcsm.data.a
 import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.obj
@@ -55,14 +58,23 @@ class EventService : Service() {
 
     private suspend fun loop() {
         val store = McsmApp.instance.store
+        val targets = Logic.notifyTargets(store.pcs).filter { it.token.isNotEmpty() }
+        if (targets.isEmpty()) { stopSelf(); return }
+        // PC ごとにつなぐ。つなぎ直しの待ち方は PC ごとに別
+        val jobs = targets.map { t -> scope.launch { loopPc(store, t.id) } }
+        jobs.forEach { it.join() }
+        stopSelf()
+    }
+
+    private suspend fun loopPc(store: Store, pcId: String) {
         var wait = 2000L
         while (scope.isActive) {
-            val pc = store.current ?: break
+            val pc = store.pcs.firstOrNull { it.id == pcId && it.notify } ?: break
             val api = Api(pc) { store.upsert(it) }
             try {
                 api.events().collect {
                     wait = 2000L
-                    Notifier.handle(this, it)
+                    Notifier.handle(this, pc, it)
                 }
             } catch (e: ApiException) {
                 if (e.status == 401) break // ログインし直すまで止める
@@ -71,7 +83,6 @@ class EventService : Service() {
             delay(wait)
             wait = (wait * 2).coerceAtMost(60_000L)
         }
-        stopSelf()
     }
 
     override fun onDestroy() {
@@ -80,50 +91,55 @@ class EventService : Service() {
     }
 }
 
-/** 15分ごと: サーバーの一覧を前回と比べて、変わったところを通知する。 */
+/** 15分ごと: サーバーの一覧を前回と比べて、変わったところを通知する(通知をオンにした PC ごと)。 */
 class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val store = McsmApp.instance.store
-        val pc = store.current ?: return Result.success()
+        var retry = false
+        for (pc in Logic.notifyTargets(store.pcs).filter { it.token.isNotEmpty() }) {
+            try {
+                checkPc(store, pc)
+            } catch (_: ApiException) {
+            } catch (_: Exception) {
+                retry = true
+            }
+        }
+        return if (retry) Result.retry() else Result.success()
+    }
+
+    private suspend fun checkPc(store: Store, pc: Pc) {
         val api = Api(pc) { store.upsert(it) }
         val settings = store.notify
-        return try {
-            val servers = api.get("/servers").arr().map { it.obj() }
-            val now = servers.associate { s ->
-                s.s("name") to mapOf("state" to s.s("state"), "online" to s["online"].arr().mapNotNull { it.prim()?.content })
-            }
-            val before = runCatching { JsonCodec.parseToJsonElement(store.snapshot).obj() }.getOrNull()
-            if (before != null) {
-                for ((name, cur) in now) {
-                    val b = before[name].obj()
-                    val oldState = b.s("state")
-                    val newState = cur["state"] as String
-                    if (settings.serverState && oldState.isNotEmpty() && oldState != newState) Notifier.stateChanged(applicationContext, name, oldState, newState)
-                    @Suppress("UNCHECKED_CAST")
-                    val nowOnline = (cur["online"] as List<String>).toSet()
-                    val beforeOnline = b["online"].arr().mapNotNull { it.prim()?.content }.toSet()
-                    if (settings.players && b.isNotEmpty()) Notifier.playersChanged(applicationContext, name, beforeOnline, nowOnline)
-                }
-                if (settings.admin && pc.role == "admin") {
-                    val pend = runCatching { api.get("/web/overview").obj().a("pending").map { it.obj() } }.getOrDefault(emptyList())
-                    val known = before["_pending"].arr().mapNotNull { it.prim()?.content }.toSet()
-                    pend.filter { it.s("id") !in known }.forEach { p ->
-                        Notifier.handle(applicationContext, kotlinx.serialization.json.buildJsonObject {
-                            put("type", kotlinx.serialization.json.JsonPrimitive("web_pending"))
-                            put("pending", p)
-                        })
-                    }
-                    store.snapshot = toJson(now + ("_pending" to pend.map { it.s("id") })).toString()
-                    return Result.success()
-                }
-            }
-            store.snapshot = toJson(now).toString()
-            Result.success()
-        } catch (e: ApiException) {
-            Result.success()
-        } catch (e: Exception) {
-            Result.retry()
+        val servers = api.get("/servers").arr().map { it.obj() }
+        val now = servers.associate { s ->
+            s.s("name") to mapOf("state" to s.s("state"), "online" to s["online"].arr().mapNotNull { it.prim()?.content })
         }
+        val before = runCatching { JsonCodec.parseToJsonElement(store.snapshotOf(pc.id)).obj() }.getOrNull()
+        if (before != null) {
+            for ((name, cur) in now) {
+                val b = before[name].obj()
+                val oldState = b.s("state")
+                val newState = cur["state"] as String
+                if (settings.serverState && oldState.isNotEmpty() && oldState != newState) Notifier.stateChanged(applicationContext, name, oldState, newState, pc.id)
+                @Suppress("UNCHECKED_CAST")
+                val nowOnline = (cur["online"] as List<String>).toSet()
+                val beforeOnline = b["online"].arr().mapNotNull { it.prim()?.content }.toSet()
+                if (settings.players && b.isNotEmpty()) Notifier.playersChanged(applicationContext, name, beforeOnline, nowOnline, pc.id)
+            }
+            if (settings.admin && Logic.pendingNotifyAllowed(pc)) {
+                val pend = runCatching { api.get("/web/overview").obj().a("pending").map { it.obj() } }.getOrDefault(emptyList())
+                val known = before["_pending"].arr().mapNotNull { it.prim()?.content }.toSet()
+                pend.filter { it.s("id") !in known }.forEach { p ->
+                    Notifier.handle(applicationContext, pc, kotlinx.serialization.json.buildJsonObject {
+                        put("type", kotlinx.serialization.json.JsonPrimitive("web_pending"))
+                        put("pending", p)
+                    })
+                }
+                store.setSnapshot(pc.id, toJson(now + ("_pending" to pend.map { it.s("id") })).toString())
+                return
+            }
+        }
+        store.setSnapshot(pc.id, toJson(now).toString())
     }
 }
 

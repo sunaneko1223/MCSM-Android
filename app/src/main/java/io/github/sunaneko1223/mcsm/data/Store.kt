@@ -3,7 +3,12 @@ package io.github.sunaneko1223.mcsm.data
 import android.content.Context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** つなぐ PC(1台ぶん)。urls は試す順(最後につながったものが先頭)。token は端末の鍵(PC で許可されたもの)。 */
 @Serializable
@@ -74,8 +79,20 @@ class Store(context: Context) {
         get() = sp.getString("last_server", null)
         set(v) = sp.edit().putString("last_server", v).apply()
 
-    /** 15分ごとの確認で、前回の状態と比べるためのもの。 */
-    var snapshot: String
-        get() = sp.getString("snapshot", "") ?: ""
-        set(v) = sp.edit().putString("snapshot", v).apply()
+    /** 15分ごとの確認で、前回の状態と比べるためのもの(PC の id ごと)。 */
+    fun snapshotOf(pcId: String): String =
+        runCatching { json.parseToJsonElement(sp.getString("snapshots", "") ?: "").jsonObject[pcId]?.jsonPrimitive?.content }.getOrNull() ?: ""
+
+    fun setSnapshot(pcId: String, v: String) {
+        val all = runCatching { json.parseToJsonElement(sp.getString("snapshots", "") ?: "").jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+        sp.edit().putString("snapshots", JsonObject(all + (pcId to JsonPrimitive(v))).toString()).apply()
+    }
+
+    init {
+        // 更新前から使っている人: 通知が止まらないよう、一度だけ今の PC をオンにする
+        if (!sp.getBoolean("notify_migrated", false)) {
+            pcs = Logic.migrateNotify(pcs, currentId)
+            sp.edit().putBoolean("notify_migrated", true).apply()
+        }
+    }
 }

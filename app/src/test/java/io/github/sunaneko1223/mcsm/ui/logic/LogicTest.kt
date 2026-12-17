@@ -112,4 +112,13 @@ class LogicTest {
         assertNotNull(Logic.nextStep(0, mapOf("type" to "paper")))
         assertNull(Logic.nextStep(0, mapOf("type" to "paper", "version" to "1.21")))
     }
+
+    @Test fun migrateNotifyTurnsOnCurrentPcOnly() {
+        val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", listOf("x"))
+        val b = io.github.sunaneko1223.mcsm.data.Pc("b", "B", listOf("y"))
+        assertEquals(listOf(false, true), Logic.migrateNotify(listOf(a, b), "b").map { it.notify })
+        assertEquals(listOf(true, false), Logic.migrateNotify(listOf(a, b), null).map { it.notify })
+        assertEquals(listOf(false, true), Logic.migrateNotify(listOf(a, b.copy(notify = true)), "a").map { it.notify })
+        assertTrue(Logic.migrateNotify(emptyList(), null).isEmpty())
+    }
 }

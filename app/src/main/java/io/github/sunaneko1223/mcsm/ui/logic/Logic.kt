@@ -122,6 +122,13 @@ object Logic {
 
     fun notifyTargets(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>) = pcs.filter { it.notify }
 
+    /** 更新前から使っている人の通知が止まらないよう、通知がどれもオンでなければ今の PC(なければ先頭)をオンにする。 */
+    fun migrateNotify(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, currentId: String?): List<io.github.sunaneko1223.mcsm.data.Pc> {
+        if (pcs.isEmpty() || pcs.any { it.notify }) return pcs
+        val id = (pcs.firstOrNull { it.id == currentId } ?: pcs.first()).id
+        return pcs.map { if (it.id == id) it.copy(notify = true) else it }
+    }
+
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
