@@ -16,6 +16,15 @@ class JobsTest {
         assertEquals("やめました", j.items.value.single().label)
     }
 
+    @Test fun cancelStopsOneUploadOnce() {
+        var n = 0; val j = JobsState()
+        j.startLocal("u1", "送信", { n++ }); j.startLocal("u2", "送信2", {})
+        j.cancel("u1"); j.cancel("u1"); j.finish("u1", true, "送りました")
+        assertEquals(1, n)
+        assertEquals("cancelled", j.items.value.first { it.id == "u1" }.state)
+        assertEquals("running", j.items.value.first { it.id == "u2" }.state)
+    }
+
     @Test fun switchPcLeavesFinishedAlone() {
         var n = 0; val j = JobsState()
         j.startLocal("u1", "送信", { n++ }); j.finish("u1", true, "送りました"); j.switchPc("pc2")

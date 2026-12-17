@@ -2,12 +2,18 @@ package io.github.sunaneko1223.mcsm.ui.logic
 
 import io.github.sunaneko1223.mcsm.data.a
 import io.github.sunaneko1223.mcsm.data.bool
+import io.github.sunaneko1223.mcsm.data.dbl
+import io.github.sunaneko1223.mcsm.data.toJson
 import io.github.sunaneko1223.mcsm.data.enc
 import io.github.sunaneko1223.mcsm.data.o
 import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.data.strs
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 
 /** 画面を触らない判断。Web 版 mcsm/web/logic.js と同じ結果にする(迷ったら JS が正)。 */
 object Logic {
@@ -242,6 +248,111 @@ object Logic {
         notifyTargets(pcs).filter { it.token.isNotEmpty() }.map { it.id }.sorted()
 
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
+
+    // ---- 保存と競合(Web版 tab_settings.js の saveEdit / showConflict)----
+
+    /** 送る本文。wrap は {changes, base}(properties)、そうでなければ変えた項目を平らに並べて base を添える。force は「上書きする」のときだけ。 */
+    fun saveBody(changes: Map<String, Any?>, base: Map<String, Any?>, wrap: Boolean, force: Boolean): JsonObject = buildJsonObject {
+        if (wrap) put("changes", toJson(changes)) else changes.forEach { (k, v) -> put(k, toJson(v)) }
+        put("base", toJson(base))
+        if (force) put("force", JsonPrimitive(true))
+    }
+
+    /** 競合の画面に出す値。 */
+    fun shown(v: Any?): String = when (v) {
+        null, is JsonNull -> "(なし)"
+        is JsonPrimitive -> if (!v.isString && v.booleanOrNull != null) onOff(v.booleanOrNull == true) else v.content.ifEmpty { "(空)" }
+        is JsonArray -> v.joinToString(" ") { (it as? JsonPrimitive)?.content ?: it.toString() }.ifEmpty { "(空)" }
+        is Boolean -> onOff(v)
+        is Iterable<*> -> v.joinToString(" ") { (it as? JsonPrimitive)?.content ?: it.toString() }.ifEmpty { "(空)" }
+        else -> v.toString().ifEmpty { "(空)" }
+    }
+
+    private fun onOff(b: Boolean) = if (b) "オン" else "オフ"
+
+    /** 「だれが・いつ・前の値 → 相手の値」と「あなたは…」の 1 行。「たった今」には「に」を付けない。 */
+    fun conflictLine(key: String, label: String, last: JsonObject?, mine: Map<String, Any?>, nowSec: Long): String {
+        val ch = last?.o("changes")?.get(key) as? JsonArray
+        val head = if (last != null && ch != null) {
+            val w = ago(last.dbl("at")?.toLong() ?: nowSec, nowSec)
+            "${last.s("by")} が ${if (w == "たった今") w else "$w に"}「$label」を ${shown(ch.getOrNull(0))} → ${shown(ch.getOrNull(1))} に変えています。"
+        } else "「$label」は、ほかの人が先に変えています。"
+        return head + "あなたは ${shown(mine[key])} にしようとしています。"
+    }
+
+    /** バックアップの設定で入れた値。間隔のときは、曜日と時間を触らない(選んでいない曜日を全部に変えない)。 */
+    fun backupEdited(
+        b: Map<String, Any?>, enabled: Boolean, freq: String, time: String, picked: List<Int>, skip: Boolean, keep: String, maxDays: String,
+    ): Map<String, Any?> {
+        val mode = freq.substringBefore(":")
+        val h = freq.substringAfter(":").toIntOrNull() ?: 0
+        return linkedMapOf(
+            "enabled" to enabled, "mode" to mode, "hours" to if (mode == "interval") h else b["hours"],
+            "time" to time.ifEmpty { "03:00" }, "days" to if (mode == "daily") picked.sorted() else b["days"],
+            "skip_stopped" to skip, "keep" to ((keep.toIntOrNull() ?: 0).takeIf { it != 0 } ?: 10), "max_days" to (maxDays.toIntOrNull() ?: 0),
+        )
+    }
+
+    fun taskProblem(kind: String, days: List<Int>, command: String): String? = when {
+        days.isEmpty() -> "曜日を1つ以上選んでください"
+        kind == "command" && command.trim().trimStart('/').isEmpty() -> "コマンドの内容を入れてください"
+        else -> null
+    }
+
+    /** スケジュール 1 件で送る値。やること(停止・再起動)でない項目は、元の値のまま。 */
+    fun taskOut(t: Map<String, Any?>, kind: String, time: String, days: List<Int>, command: String, notify: Int, onlyEmpty: Boolean): Map<String, Any?> {
+        val soft = kind == "stop" || kind == "restart"
+        return linkedMapOf(
+            "kind" to kind, "time" to time, "days" to days.sorted(), "enabled" to (t["enabled"] != false),
+            "command" to if (kind == "command") command.trim().trimStart('/') else (t["command"] as? String ?: ""),
+            "notify_min" to if (soft) notify else ((t["notify_min"] as? Number)?.toInt() ?: 0),
+            "only_empty" to if (soft) onlyEmpty else (t["only_empty"] == true),
+        )
+    }
+
+    /** 「4:00」→「04:00」。時刻でなければ null。 */
+    fun normTime(s: String): String? {
+        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(s.trim()) ?: return null
+        val h = m.groupValues[1].toInt(); val mi = m.groupValues[2].toInt()
+        return if (h <= 23 && mi <= 59) "%02d:%02d".format(h, mi) else null
+    }
+
+    // ---- 表示(Web版 logic.js)----
+    fun fmtSize(n: Double?): String {
+        if (n == null || n == 0.0) return "—"
+        var x = n
+        for (u in listOf("B", "KB", "MB", "GB")) {
+            if (x < 1024 || u == "GB") return if (u == "B" || u == "KB") "%.0f %s".format(java.util.Locale.ROOT, x, u) else "%.1f %s".format(java.util.Locale.ROOT, x, u)
+            x /= 1024
+        }
+        return "—"
+    }
+
+    fun fmtDuration(sec: Double?): String {
+        if (sec == null) return "—"
+        val s = Math.round(sec)
+        return if (s < 1) "1秒未満" else if (s < 60) "${s}秒" else "${s / 60}分%02d秒".format(s % 60)
+    }
+
+    /** 「2027/01/15 08:00」。秒は UNIX 時刻。 */
+    fun fmtStamp(ts: Double?, tz: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        if (ts == null || ts == 0.0) return "—"
+        return java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.ROOT).apply { timeZone = tz }.format(java.util.Date((ts * 1000).toLong()))
+    }
+
+    /** 「今日 05:00」「明日 05:00」「12/08 05:00」。 */
+    fun fmtWhen(ts: Double?, nowMs: Long, tz: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        if (ts == null || ts == 0.0) return "—"
+        fun day0(ms: Long) = java.util.Calendar.getInstance(tz).apply { timeInMillis = ms; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val ms = (ts * 1000).toLong()
+        val diff = Math.round((day0(ms) - day0(nowMs)) / 86_400_000.0).toInt()
+        val c = java.util.Calendar.getInstance(tz).apply { timeInMillis = ms }
+        val day = mapOf(0 to "今日", 1 to "明日", -1 to "昨日")[diff] ?: "${c.get(java.util.Calendar.MONTH) + 1}/%02d".format(c.get(java.util.Calendar.DAY_OF_MONTH))
+        return "$day %02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
+    }
+
+    /** ファイル名(zip・.mcworld)から、ワールドの名前(フォルダ名)の初めの案。 */
+    fun worldFileName(file: String) = file.replace(Regex("(?i)\\.(zip|mcworld)$"), "").replace(Regex("[\\\\/:*?\"<>|]"), "_")
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
 

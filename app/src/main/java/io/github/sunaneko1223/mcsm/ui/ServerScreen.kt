@@ -69,13 +69,13 @@ val LocalServerEvents = staticCompositionLocalOf<SharedFlow<JsonObject>> { error
 /** タブが読み直したサーバーの様子を、見出しにも反映させる。 */
 val LocalServerUpdate = staticCompositionLocalOf<(JsonObject) -> Unit> { {} }
 
-/** キーは Logic.innerTabs のキー。まだ作り直していないタブは今の画面を使う(Task 8・9 で入れ替える)。 */
+/** キーは Logic.innerTabs のキー。設定タブはまだ今の画面(Task 9 で入れ替える)。 */
 val BODY: Map<String, TabBody> = mapOf(
     "dash" to TabBody { DashboardTab(it) },
     "console" to TabBody { ConsoleTab(it) },
     "players" to TabBody { PlayersTab(it) },
     "worlds" to TabBody { WorldsTab(it) },
-    "plugins" to TabBody { if (it.o("kind").s("key") == "bds") PacksTab(it) else PluginsTab(it) },
+    "plugins" to TabBody { PluginsTab(it) },
     "backups" to TabBody { BackupsTab(it) },
     "schedules" to TabBody { SchedulesTab(it) },
     "settings" to TabBody { SettingsTab(it) },

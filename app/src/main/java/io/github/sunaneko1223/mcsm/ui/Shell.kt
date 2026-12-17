@@ -154,6 +154,7 @@ private fun JobsBand(jobs: JobsState) {
             color = C.text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f),
         )
         if (running == 0) TextButton({ jobs.dismissFinished() }) { Text("閉じる", color = C.muted) }
+        else if (first.local && first.state == "running") TextButton({ jobs.cancel(first.id) }) { Text("やめる", color = C.danger) }
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false }, containerColor = C.panel,
@@ -161,7 +162,10 @@ private fun JobsBand(jobs: JobsState) {
         text = {
             Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 items.forEach { j ->
-                    Text(jobLine(j), color = C.text, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(jobLine(j), color = C.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (j.local && j.state == "running") TextButton({ jobs.cancel(j.id) }) { Text("やめる", color = C.danger) }
+                    }
                     if (j.state == "running") androidx.compose.material3.LinearProgressIndicator(
                         progress = { (j.percent ?: 0) / 100f }, color = C.accent, trackColor = C.line,
                         modifier = Modifier.fillMaxWidth().height(4.dp),

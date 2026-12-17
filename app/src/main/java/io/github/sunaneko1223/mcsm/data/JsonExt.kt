@@ -56,3 +56,20 @@ fun fmtTime(t: Double?): String {
     val f = java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.JAPAN)
     return f.format(java.util.Date((t * 1000).toLong()))
 }
+
+/** JSON を、== で比べられる普通の値(Map・List・文字・数・真偽)にする。保存の「変えたか」の比べに使う。 */
+fun JsonElement?.plain(): Any? = when (this) {
+    null, is JsonNull -> null
+    is JsonPrimitive -> when {
+        isString -> content
+        booleanOrNull != null -> booleanOrNull
+        longOrNull != null -> longOrNull!!.let { if (it in Int.MIN_VALUE..Int.MAX_VALUE) it.toInt() else it }
+        doubleOrNull != null -> doubleOrNull
+        else -> content
+    }
+    is JsonArray -> map { it.plain() }
+    is JsonObject -> mapValues { it.value.plain() }
+}
+
+@Suppress("UNCHECKED_CAST")
+fun JsonObject.plainMap(): Map<String, Any?> = plain() as Map<String, Any?>

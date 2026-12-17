@@ -137,9 +137,9 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     suspend fun put(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.put(body(b)) }
     suspend fun delete(path: String): JsonElement = send("/web/api/v1$path") { it.delete() }
 
-    suspend fun upload(server: String, kind: String, filename: String, size: Long, open: () -> InputStream, extra: String = ""): JsonElement {
+    suspend fun upload(server: String, kind: String, filename: String, size: Long, open: () -> InputStream, extra: String = "", onProgress: (Long, Long) -> Unit = { _, _ -> }): JsonElement {
         val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}$extra"
-        val rb = streamBody(size, open, currentCoroutineContext()[Job]) { _, _ -> }
+        val rb = streamBody(size, open, currentCoroutineContext()[Job], onProgress)
         return send(q) { it.post(rb) }
     }
 
@@ -195,6 +195,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
                 val buf = ByteArray(256 * 1024)
                 var done = 0L
                 while (true) {
+                    ensureActive() // 「やめる」で止められるように
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)

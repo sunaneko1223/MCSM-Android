@@ -45,8 +45,15 @@ class JobsState {
         if (to == pc) return
         pc = to
         val running = _items.value.filter { it.local && it.state == "running" }
-        for (j in running) synchronized(cancels) { cancels.remove(j.id) }?.invoke()
-        _items.update { cur -> cur.filter { it.local }.map { if (it.state == "running") it.copy(state = "cancelled", label = "やめました", percent = null) else it } }
+        _items.update { cur -> cur.filter { it.local } }
+        for (j in running) cancel(j.id)
+    }
+
+    /** 「やめる」: 送信を止めて、帯にも「やめました」と出す。2 度押しても止めるのは 1 回。 */
+    fun cancel(id: String) {
+        val stop = synchronized(cancels) { cancels.remove(id) }
+        _items.update { cur -> cur.map { if (it.id == id && it.state == "running") it.copy(state = "cancelled", label = "やめました", percent = null) else it } }
+        stop?.invoke()
     }
 
     /** 終わったもの(完了・失敗・やめた)を帯から消す。 */
