@@ -24,6 +24,8 @@ import io.github.sunaneko1223.mcsm.data.strs
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 
 /** 保存の結果。Theirs は「相手の内容を読み直す」(呼んだ側が読み直して、自分の入力は捨てる)。 */
@@ -41,18 +43,21 @@ class SaveUi(val labels: Map<String, String>, val toast: (String) -> Unit) {
 
     var pending by mutableStateOf<Ask?>(null)
         private set
+    private val gate = Mutex() // 同時に 2 つ聞かない: 後からの問い合わせは、前の答えが出るまで待つ
 
     /** buttons は (文字, 危ない操作か)。fields は (名前, 初めの値)。待っている間に画面が閉じたら、そのまま止まる。 */
     suspend fun ask(
         title: String, lines: List<String>, buttons: List<Pair<String, Boolean>>,
         fields: List<Pair<String, String>> = emptyList(), toggle: String? = null, conflict: Boolean = false,
     ): Answer {
-        val a = Ask(title, lines, buttons, fields, toggle, conflict)
-        pending = a
-        try {
-            return a.result.await()
-        } finally {
-            if (pending === a) pending = null
+        gate.withLock {
+            val a = Ask(title, lines, buttons, fields, toggle, conflict)
+            pending = a
+            try {
+                return a.result.await()
+            } finally {
+                if (pending === a) pending = null
+            }
         }
     }
 
@@ -133,8 +138,9 @@ suspend fun saveEdit(
             null -> return failed(e, ui)
             Logic.ConflictKind.OTHER -> { ui.toast(e.message ?: "エラー"); return SaveResult.Failed }
             Logic.ConflictKind.FILE -> {
-                ui.ask("設定ファイルが変更されています", listOf("設定ファイルが外で変更されています。読み込み直してください。"), listOf("読み込み直す" to false))
-                return SaveResult.Theirs
+                // 読み直すのは「読み込み直す」を押したときだけ(閉じたら何もしない)
+                val r = ui.ask("設定ファイルが変更されています", listOf("設定ファイルが外で変更されています。読み込み直してください。"), listOf("読み込み直す" to false))
+                return if (r.index == 0) SaveResult.Theirs else SaveResult.Cancelled
             }
             Logic.ConflictKind.FIELDS -> {
                 val det = (e.body ?: JsonObject(emptyMap())).o("detail")
