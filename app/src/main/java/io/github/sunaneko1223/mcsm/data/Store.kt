@@ -86,6 +86,11 @@ class Store(context: Context) {
         get() = sp.getString("last_server", null)
         set(v) = sp.edit().putString("last_server", v).apply()
 
+    /** コンソールで送ったコマンドの履歴(この端末の中だけ。50 件は呼ぶ側で切る)。 */
+    var cmdHistory: List<String>
+        get() = sp.getString("cmds", null)?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() } ?: emptyList()
+        set(v) = sp.edit().putString("cmds", json.encodeToString(v)).apply()
+
     /** 15分ごとの確認で、前回の状態と比べるためのもの(PC の id ごと)。 */
     fun snapshotOf(pcId: String): String =
         runCatching { json.parseToJsonElement(sp.getString("snapshots", "") ?: "").jsonObject[pcId]?.jsonPrimitive?.content }.getOrNull() ?: ""

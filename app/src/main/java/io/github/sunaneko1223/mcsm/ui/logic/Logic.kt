@@ -78,12 +78,84 @@ object Logic {
         "worlds" to "ワールド", "plugins" to "プラグイン", "backups" to "バックアップ",
         "schedules" to "スケジュール", "settings" to "設定")
 
-    /** (キー, ラベル)。プロキシにはプレイヤーとワールドがない。 */
-    fun innerTabs(kind: String, proxy: Boolean, bds: Boolean, mods: Boolean): List<Pair<String, String>> =
-        INNER.filter { (k, _) -> !(proxy && (k == "players" || k == "worlds")) }.map { (k, label) ->
+    /** (キー, ラベル)。プロキシにはプレイヤーとワールドがない。プラグインは addons か統合版のときだけ(Web の innerTabs と同じ)。 */
+    fun innerTabs(kind: String, proxy: Boolean, bds: Boolean, mods: Boolean, addons: Boolean, addonLabel: String? = null): List<Pair<String, String>> {
+        val isBds = bds || kind == "bds"
+        return INNER.filter { (k, _) ->
+            when (k) {
+                "players", "worlds" -> !proxy
+                "plugins" -> addons || isBds
+                else -> true
+            }
+        }.map { (k, label) ->
             if (k != "plugins") k to label
-            else k to (if (bds || kind == "bds") "Addon" else if (mods) "Mod" else label)
+            else k to (if (isBds) "Addon" else addonLabel ?: if (mods) "Mod" else label)
         }
+    }
+
+    // ---- コンソール ----
+    private val WARN_RE = Regex("\\b(WARN|WARNING)\\b")
+    private val ERROR_RE = Regex("\\b(ERROR|SEVERE|FATAL)\\b")
+
+    /** 行の種類: "MCSM" | "WARN" | "ERROR" | "INFO"。`[MCSM] ` で始まる行だけが MCSM。 */
+    fun levelOf(text: String, level: String): String = when {
+        text.startsWith("[MCSM] ") -> "MCSM"
+        level == "WARN" || level == "ERROR" -> level
+        level == "FATAL" -> "ERROR"
+        WARN_RE.containsMatchIn(text) -> "WARN"
+        ERROR_RE.containsMatchIn(text) -> "ERROR"
+        else -> "INFO"
+    }
+
+    /** 表示する種類(ALL/INFO/WARN/ERROR)と検索語に合う行か。INFO は MCSM の行も含む。 */
+    fun consoleShows(lv: String, filter: String, text: String, query: String): Boolean =
+        (filter == "ALL" || lv == filter || (filter == "INFO" && lv == "MCSM")) &&
+            (query.isEmpty() || text.lowercase().contains(query.lowercase()))
+
+    const val CONSOLE_MAX = 3000
+
+    /** 行が増えたとき、先頭から捨てる数(最大 3000 行まで)。 */
+    fun consoleDrop(size: Int, max: Int = CONSOLE_MAX): Int = maxOf(0, size - max)
+
+    // ---- ダッシュボード ----
+    /** 稼働時間(Windows 版の fmt_uptime と同じ)。秒は UNIX 時刻。 */
+    fun fmtUptime(startedAt: Double?, now: Double): String {
+        if (startedAt == null || startedAt == 0.0) return "—"
+        val s = maxOf(0L, Math.floor(now - startedAt).toLong())
+        val h = s / 3600
+        val m = (s / 60) % 60
+        return if (h > 0) "${h}時間${m}分" else "${m}分${s % 60}秒"
+    }
+
+    private fun gb(mb: Double): String = String.format(java.util.Locale.ROOT, "%.1f", mb / 1024).removeSuffix(".0")
+
+    /** 「2.8 / 6 GB」。1GB 未満は「350 MB / 4 GB」。total が無い(0 も)ときは used だけ。 */
+    fun memPair(used: Double, total: Double?): String =
+        if (total == null || total == 0.0) { if (used >= 1024) "${gb(used)} GB" else "${Math.round(used)} MB" }
+        else if (used < 1024) "${Math.round(used)} MB / ${gb(total)} GB"
+        else "${gb(used)} / ${gb(total)} GB"
+
+    /** PC の /status の addresses(http://IP:ポート)から、家の中の IP を 1 つ。 */
+    fun lanIp(addresses: List<String>): String {
+        for (a in addresses) {
+            val host = Regex("^https?://([^/:]+)").find(a)?.groupValues?.get(1) ?: continue
+            if (host.startsWith("127.") || host == "localhost") continue
+            if (whereText(host) == "$host(家の中)") return host
+        }
+        return ""
+    }
+
+    /** 見出しのボタン。start / restart / stop / starting / stopping / kill の並び。できない操作は出さない(最後に止めるのは PC)。 */
+    fun stateButtons(state: String, acts: List<String>, me: Me?): List<String> {
+        if (!can(me, "operate")) return emptyList()
+        val out = mutableListOf<String>()
+        if ("start" in acts) out += "start"
+        if ("stop" in acts && state != "STARTING") out += listOf("restart", "stop")
+        if (state == "STARTING") out += "starting"
+        if (state == "STOPPING") out += "stopping"
+        if ("kill" in acts && can(me, "admin")) out += "kill"
+        return out
+    }
 
     private val KIND_NAMES = mapOf(
         "vanilla" to "Vanilla", "craftbukkit" to "CraftBukkit", "spigot" to "Spigot", "paper" to "Paper", "purpur" to "Purpur",

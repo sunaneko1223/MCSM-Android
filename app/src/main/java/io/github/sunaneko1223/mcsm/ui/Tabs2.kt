@@ -97,16 +97,16 @@ fun PluginsTab(s: JsonObject) {
     val adm = can("admin")
     val upload = rememberUpload(name, "plugin", reload, if (mods) "&which=mods" else "")
     if (market && d != null) MarketDialog(name, d.strs("sources"), mods) { market = false; reload() }
-    TabBody {
+    TabScroll {
         if (s.o("kind").s("key") in setOf("mohist", "arclight")) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip("プラグイン", !mods) { which = "plugins" }
                 Chip("Mod", mods) { which = "mods" }
             }
         }
-        if (d == null) { Loading(); return@TabBody }
+        if (d == null) { Loading(); return@TabScroll }
         val word = d.str("addon_label") ?: "プラグイン"
-        if (d.bool("vanilla")) { Card { Muted("このサーバーはプラグイン・Mod を使えません(Vanilla)。", size = 13) }; return@TabBody }
+        if (d.bool("vanilla")) { Card { Muted("このサーバーはプラグイン・Mod を使えません(Vanilla)。", size = 13) }; return@TabScroll }
         if (adm) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn("+ ファイルから", Modifier.weight(1f)) { upload() }
@@ -224,14 +224,14 @@ fun PacksTab(s: JsonObject) {
     ConfirmDialog(confirm) { confirm = null }
     val adm = can("admin")
     val upload = rememberUpload(name, "pack", reload)
-    TabBody {
+    TabScroll {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("リソースパック", kind == "resource") { kind = "resource" }
             Chip("ビヘイビアーパック", kind == "behavior") { kind = "behavior" }
         }
         val word = if (kind == "resource") "リソースパック" else "ビヘイビアーパック"
         if (adm) Btn("+${word}を追加", Modifier.fillMaxWidth()) { upload() }
-        if (d == null) { Loading(); return@TabBody }
+        if (d == null) { Loading(); return@TabScroll }
         if (kind == "resource") {
             Card {
                 SetRow("リソースパックを強制する", "参加する人に、このパックを必ず使ってもらいます。") {
@@ -264,66 +264,6 @@ fun PacksTab(s: JsonObject) {
     }
 }
 
-// ================= モニター =================
-private val RANGES = listOf("600" to "10分", "3600" to "1時間", "86400" to "24時間", "start" to "起動してから")
-
-@Composable
-fun MonitorTab(s: JsonObject) {
-    val name = s.s("name")
-    var range by remember { mutableStateOf("3600") }
-    val (d, _) = rememberLoad("$name/$range") { api().get(sp(name) + "/metrics?range=$range").obj() }
-    TabBody {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { RANGES.forEach { (k, l) -> Chip(l, range == k) { range = k } } }
-        if (d == null) { Loading(); return@TabBody }
-        val sm = d.o("summary")
-        fun v(k: String, f: (Double) -> String): String {
-            val x = sm.o(k)
-            val now = x.dbl("now") ?: return "-"
-            return "${f(now)}(平均 ${f(x.dbl("avg") ?: 0.0)}・最大 ${f(x.dbl("max") ?: 0.0)})"
-        }
-        Card {
-            KV("メモリ", v("mem_mb") { fmtMb(it) })
-            KV("CPU", v("cpu") { "${it.toInt()}%" })
-            KV("プレイヤー", v("players") { "${it.toInt()}人" })
-            if (d.bool("tps_supported")) KV("TPS", v("tps") { String.format("%.1f", it) })
-        }
-        val pts = d["points"].arr().map { p -> p.arr().map { it.prim()?.content?.toDoubleOrNull() } }
-        val t0 = d.dbl("t0") ?: pts.firstOrNull()?.getOrNull(0) ?: 0.0
-        val t1 = d.dbl("t1") ?: pts.lastOrNull()?.getOrNull(0) ?: 1.0
-        Chart("メモリ(MB)", pts, t0, t1, 2, d.dbl("xmx_mb"), C.blue)
-        Chart("CPU(%)", pts, t0, t1, 1, 100.0, C.accent)
-        Chart("プレイヤー", pts, t0, t1, 3, null, C.warn)
-        if (d.bool("tps_supported")) Chart("TPS", pts, t0, t1, 4, 20.0, C.accent)
-    }
-}
-
-@Composable
-private fun Chart(title: String, pts: List<List<Double?>>, t0: Double, t1: Double, idx: Int, max: Double?, color: androidx.compose.ui.graphics.Color) {
-    Card {
-        Muted(title)
-        val vals = pts.mapNotNull { it.getOrNull(idx) }
-        if (vals.isEmpty()) { Muted("記録がありません"); return@Card }
-        val top = (listOf(max ?: 0.0, 1.0) + vals).max() * 1.1
-        Canvas(Modifier.fillMaxWidth().height(120.dp)) {
-            val w = size.width
-            val h = size.height
-            for (i in 1..3) drawLine(C.line, Offset(0f, h * i / 4), Offset(w, h * i / 4), 1f)
-            val path = Path()
-            var first = true
-            for (p in pts) {
-                val t = p.getOrNull(0) ?: continue
-                val v = p.getOrNull(idx)
-                if (v == null) { first = true; continue }
-                val x = (((t - t0) / (t1 - t0).coerceAtLeast(1.0)) * w).toFloat()
-                val y = (h - (v / top) * h).toFloat()
-                if (first) path.moveTo(x, y) else path.lineTo(x, y)
-                first = false
-            }
-            drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
-        }
-    }
-}
-
 // ================= 設定(server.properties など)=================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -334,8 +274,8 @@ fun SettingsTab(s: JsonObject) {
     val toast = LocalToast.current
     val adm = can("admin")
     val edits = remember(d) { mutableStateMapOf<String, String>() }
-    TabBody {
-        if (d == null) { Loading(); return@TabBody }
+    TabScroll {
+        if (d == null) { Loading(); return@TabScroll }
         val items = d.a("items").map { it.obj() }
         if (items.isEmpty()) {
             Card { Muted(if (!d.bool("exists")) "設定ファイルは最初の起動で作られます。一度起動してから変更してください。" else "このサーバーの設定は、PC の MCSM か設定ファイルで変えてください。", size = 13) }
@@ -408,8 +348,8 @@ fun PortsTab(s: JsonObject) {
     val (d, reload) = rememberLoad(name, setOf("ports"), name) { api().get(sp(name) + "/ports").obj() }
     val run = rememberRunner()
     val adm = can("admin")
-    TabBody {
-        if (d == null) { Loading(); return@TabBody }
+    TabScroll {
+        if (d == null) { Loading(); return@TabScroll }
         Card {
             SetRow("自動開放(UPnP)", "サーバーの状態に合わせて、ルーターのポートを開け閉めします。") {
                 Toggle(d.bool("upnp"), enabled = adm) { on -> run.run("変えました") { api().post(sp(name) + "/ports", jsonOf("upnp" to on)); reload() } }

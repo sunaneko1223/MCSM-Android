@@ -3,351 +3,210 @@ package io.github.sunaneko1223.mcsm.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sunaneko1223.mcsm.McsmApp
-import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.bool
-import io.github.sunaneko1223.mcsm.data.dbl
 import io.github.sunaneko1223.mcsm.data.enc
-import io.github.sunaneko1223.mcsm.data.fmtMb
 import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.jsonOf
 import io.github.sunaneko1223.mcsm.data.o
 import io.github.sunaneko1223.mcsm.data.obj
-import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.data.str
 import io.github.sunaneko1223.mcsm.data.strs
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.serialization.json.JsonObject
 
-/** サーバーの中のタブ(PC版と同じ並び)。 */
-enum class Tab(val label: String) {
-    DASH("ダッシュボード"), CONSOLE("コンソール"), PLAYERS("プレイヤー"), WORLDS("ワールド"), PLUGINS("プラグイン"),
-    BACKUPS("バックアップ"), SCHEDULES("スケジュール"), MONITOR("モニター"), SETTINGS("設定"), PORTS("ポート"),
+fun api() = McsmApp.instance.session.api!!
+fun sp(name: String) = Logic.serverPath(name)
+
+/** サーバーの中のタブ 1 枚の中身。server は見出しと同じ(読み直すたびに新しいものが来る)。 */
+fun interface TabBody {
+    @Composable
+    fun Draw(server: JsonObject)
 }
 
-fun api() = McsmApp.instance.session.api!!
-fun sp(name: String) = "/servers/${enc(name)}"
+/** このサーバーの知らせ(自分のサーバーのものと resync だけ)。タブはここから受ける。 */
+val LocalServerEvents = staticCompositionLocalOf<SharedFlow<JsonObject>> { error("no server events") }
+
+/** タブが読み直したサーバーの様子を、見出しにも反映させる。 */
+val LocalServerUpdate = staticCompositionLocalOf<(JsonObject) -> Unit> { {} }
+
+/** キーは Logic.innerTabs のキー。まだ作り直していないタブは今の画面を使う(Task 8・9 で入れ替える)。 */
+val BODY: Map<String, TabBody> = mapOf(
+    "dash" to TabBody { DashboardTab(it) },
+    "console" to TabBody { ConsoleTab(it) },
+    "players" to TabBody { PlayersTab(it) },
+    "worlds" to TabBody { WorldsTab(it) },
+    "plugins" to TabBody { if (it.o("kind").s("key") == "bds") PacksTab(it) else PluginsTab(it) },
+    "backups" to TabBody { BackupsTab(it) },
+    "schedules" to TabBody { SchedulesTab(it) },
+    "settings" to TabBody { SettingsTab(it) },
+)
+
+private val HEAD_EVENTS = setOf("state", "server", "resync")
+private val updSkip = mutableStateListOf<String>() // 「あとで」を押した (サーバー, 版)
 
 @Composable
-fun ServerScreen(name: String) {
+fun ServerScreen(name: String, tabKey: String = "dash") {
     val nav = LocalNav.current
-    var s by remember(name) { mutableStateOf<JsonObject?>(null) }
-    var tick by remember { mutableStateOf(0) }
-    var tab by rememberSaveable(name) { mutableStateOf(Tab.DASH) }
     val toast = LocalToast.current
+    var s by remember(name) { mutableStateOf<JsonObject?>(null) }
+    var tick by remember(name) { mutableStateOf(0) }
+    val hub = remember(name) { MutableSharedFlow<JsonObject>(extraBufferCapacity = 256) }
     LaunchedEffect(name) { McsmApp.instance.store.lastServer = name }
     LaunchedEffect(name, tick) {
         try {
             s = api().get(sp(name)).obj()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             toast(e.message ?: "読み込めませんでした")
             if (s == null) { McsmApp.instance.store.lastServer = null; nav.back() }
         }
     }
-    LaunchedEffect(name) {
-        McsmApp.instance.session.events
-            .filter { e -> e.s("type") == "resync" || (e.s("server") == name && e.s("type") in RELOAD_ON) }
-            .collectLatest { delay(250); tick++ } // 続けて来たら前の分は取り消して、最後の1回だけ
+    OnEvent { e -> if (e.s("type") == "resync" || e.s("server") == name) hub.tryEmit(e) }
+    LaunchedEffect(hub) {
+        hub.filter { it.s("type") in HEAD_EVENTS }.collectLatest { delay(250); tick++ } // 続けて来たら最後の 1 回だけ
     }
     val srv = s
-    Column(Modifier.fillMaxSize()) {
-        Header(name, sub = srv?.let { typeLabel(it) } ?: "", back = { if (!nav.back()) nav.replace(Route.List) }) {
-            srv?.let { StatePill(it.s("state"), it.str("state_label")) }
-        }
-        if (srv == null) return@Column
-        val kind = srv.o("kind")
-        val bds = kind.s("key") == "bds"
-        val tabs = Tab.entries.filter {
-            when (it) {
-                Tab.PLUGINS -> kind.bool("addons") || bds
-                Tab.PLAYERS, Tab.WORLDS -> !kind.bool("proxy")
-                else -> true
+    CompositionLocalProvider(LocalServerEvents provides hub, LocalServerUpdate provides { s = it }) {
+        Column(Modifier.fillMaxSize()) {
+            Header(name, sub = srv?.let { typeLabel(it) } ?: "", back = { if (!nav.back()) nav.replace(Route.List) }) {
+                srv?.let { StatePill(it.s("state"), it.str("state_label")) }
             }
-        }
-        if (tab !in tabs) tab = Tab.DASH
-        val idx = tabs.indexOf(tab)
-        ScrollableTabRow(
-            selectedTabIndex = idx, containerColor = C.panel, contentColor = C.text, edgePadding = 8.dp,
-            indicator = { pos -> TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[idx]), color = C.accent) },
-            divider = { androidx.compose.material3.HorizontalDivider(color = C.line) },
-        ) {
-            tabs.forEach { t ->
-                val label = if (t == Tab.PLUGINS) (if (bds) "Addon" else if (kind.s("key") in setOf("mohist", "arclight")) "プラグイン・Mod" else kind.str("addon_label") ?: t.label) else t.label
-                Tab(t == tab, { tab = t }, text = { Text(label, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal, color = if (t == tab) C.text else C.muted) })
+            if (srv == null) return@Column
+            StateButtons(srv) { tick++ }
+            if (srv.o("kind").s("key") == "bds") UpdateCard(srv, tick)
+            val kind = srv.o("kind")
+            val tabs = Logic.innerTabs(kind.s("key"), kind.bool("proxy"), kind.s("key") == "bds", false, kind.bool("addons"), kind.str("addon_label"))
+            val cur = if (tabs.any { it.first == tabKey }) tabKey else "dash" // そのサーバーにないタブはダッシュボードへ
+            LaunchedEffect(name, cur, tabKey) { if (cur != tabKey) nav.swap(Route.Server(name, cur)) }
+            val idx = tabs.indexOfFirst { it.first == cur }
+            ScrollableTabRow(
+                selectedTabIndex = idx, containerColor = C.panel, contentColor = C.text, edgePadding = 8.dp,
+                indicator = { pos -> TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[idx]), color = C.accent) },
+                divider = { HorizontalDivider(color = C.line) },
+            ) {
+                tabs.forEach { (k, label) ->
+                    Tab(k == cur, { if (k != cur) nav.swap(Route.Server(name, k)) }, text = {
+                        Text(label, fontWeight = if (k == cur) FontWeight.Bold else FontWeight.Normal, color = if (k == cur) C.text else C.muted)
+                    })
+                }
             }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val reload: () -> Unit = { tick++ }
-            when (tab) {
-                Tab.DASH -> DashboardTab(srv, reload)
-                Tab.CONSOLE -> ConsoleTab(srv)
-                Tab.PLAYERS -> PlayersTab(srv)
-                Tab.WORLDS -> WorldsTab(srv)
-                Tab.PLUGINS -> if (bds) PacksTab(srv) else PluginsTab(srv)
-                Tab.BACKUPS -> BackupsTab(srv)
-                Tab.SCHEDULES -> SchedulesTab(srv)
-                Tab.MONITOR -> MonitorTab(srv)
-                Tab.SETTINGS -> SettingsTab(srv)
-                Tab.PORTS -> PortsTab(srv)
-            }
+            Box(Modifier.weight(1f).fillMaxWidth()) { key(cur) { BODY[cur]?.Draw(srv) } }
         }
     }
 }
 
 /** タブの中身を縦にスクロールさせる入れ物。 */
 @Composable
-fun TabBody(content: @Composable () -> Unit) {
+fun TabScroll(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         content()
         Box(Modifier.height(10.dp))
     }
 }
 
+/** 見出しの下のボタン。できない操作は出さない(最後に止めるのは PC)。強制終了は管理者だけ、小さく別に出す。 */
 @Composable
-fun StateButtons(s: JsonObject, reload: () -> Unit) {
+private fun StateButtons(s: JsonObject, reload: () -> Unit) {
+    val pc by McsmApp.instance.session.pc.collectAsState()
+    val me = pc?.let { Logic.Me(it.account, it.role, it.owner, emptyList()) }
+    val keys = Logic.stateButtons(s.s("state"), s.strs("allowed_actions"), me)
     val run = rememberRunner()
-    val name = s.s("name")
-    val acts = s.strs("allowed_actions")
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     ConfirmDialog(confirm) { confirm = null }
-    if (!can("operator")) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if ("start" in acts) Btn("起動", Modifier.weight(1f), Kind.PRIMARY) { run.run("起動します") { api().post(sp(name) + "/start"); reload() } }
-        if ("stop" in acts) Btn("停止", Modifier.weight(1f)) { run.run("停止します") { api().post(sp(name) + "/stop"); reload() } }
-        if ("restart" in acts) Btn("再起動", Modifier.weight(1f)) { run.run("再起動します") { api().post(sp(name) + "/restart"); reload() } }
-        if ("kill" in acts && can("admin")) Btn("強制終了", Modifier.weight(1f), Kind.DANGER) {
-            confirm = Confirm("強制終了", "「$name」を強制終了します。保存されていない変更は失われます。", "強制終了", true) {
-                run.run("強制終了しました") { api().post(sp(name) + "/kill", jsonOf("confirm" to true)); reload() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Stat(label: String, value: String, modifier: Modifier, color: Color = C.text, ratio: Float? = null, barColor: Color = C.blue) {
-    Card(modifier, padding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-        Muted(label)
-        Text(value, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        if (ratio != null) {
-            Box(Modifier.fillMaxWidth().height(6.dp).background(C.line, RoundedCornerShape(3.dp))) {
-                Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).height(6.dp).background(barColor, RoundedCornerShape(3.dp)))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun DashboardTab(s: JsonObject, reload: () -> Unit) {
+    if (keys.isEmpty()) return
     val name = s.s("name")
-    var tps by remember { mutableStateOf<Double?>(null) }
-    var logs by remember { mutableStateOf(listOf<String>()) }
-    val clip = LocalClipboardManager.current
-    val toast = LocalToast.current
-    LaunchedEffect(name, s.s("state")) {
-        runCatching {
-            val m = api().get(sp(name) + "/metrics?range=600").obj()
-            tps = if (m.bool("tps_supported")) m.o("summary").o("tps").dbl("now") else null
-        }
-        runCatching { logs = api().get(sp(name) + "/console?lines=6").obj()["lines"].arr().mapNotNull { it.prim()?.content } }
-    }
-    val bds = s.o("kind").s("key") == "bds"
-    var upd by remember(name) { mutableStateOf<JsonObject?>(null) }
-    var askUpd by remember { mutableStateOf<Confirm?>(null) }
-    val run = rememberRunner()
-    ConfirmDialog(askUpd) { askUpd = null }
-    LaunchedEffect(name, s.s("state")) { if (bds) upd = runCatching { api().get(sp(name) + "/bds-update").obj() }.getOrNull() }
-    TabBody {
-        val u = upd
-        if (bds && u != null && u.bool("available")) {
-            Card {
-                Title("新しいバージョンがあります: ${u.s("latest")}")
-                Muted("今は ${u.s("current")}。統合版はクライアントとサーバーのバージョンが違うと入れません。", size = 13)
-                if (can("admin")) Btn(if (u.bool("updating")) "アップデートしています…" else "アップデートする", Modifier.fillMaxWidth(), Kind.PRIMARY) {
-                    if (u.bool("updating")) return@Btn
-                    val n = u.int("online") ?: 0
-                    val msg = if (n > 0) "$n 人が遊んでいます。止めて ${u.s("latest")} にアップデートしますか?" else "${u.s("latest")} にアップデートします(先にバックアップを作ります)。"
-                    askUpd = Confirm("アップデート", msg, "アップデートする", false) {
-                        run.run("アップデートを始めました") { api().post(sp(name) + "/bds-update", jsonOf("force" to (n > 0))); upd = api().get(sp(name) + "/bds-update").obj() }
+    val online = LocalOnline.current
+    fun post(act: String, msg: String) = run.run(msg) { api().post(Logic.serverPath(name, "/$act")); reload() }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (k in keys) when (k) {
+            "start" -> Btn("起動", kind = Kind.PRIMARY, enabled = online) { post("start", "起動します") }
+            "restart" -> Btn("再起動", enabled = online) { post("restart", "再起動します") }
+            "stop" -> Btn("停止", kind = Kind.DANGER, enabled = online) { post("stop", "停止します") }
+            "starting" -> Btn("起動中…", enabled = false) {}
+            "stopping" -> Btn("停止中…", enabled = false) {}
+            "kill" -> {
+                Box(Modifier.weight(1f))
+                SmallBtn("強制終了…", danger = true, enabled = online) {
+                    confirm = Confirm("強制終了", "「$name」を強制終了します。保存されていない変更は失われます。", "強制終了する", true) {
+                        run.run("強制終了しました") { api().post(Logic.serverPath(name, "/kill"), jsonOf("confirm" to true)); reload() }
                     }
                 }
             }
         }
-        StateButtons(s, reload)
-        val mem = s.dbl("mem_mb")
-        val xmx = s.dbl("xmx_mb")
-        val cpu = s.dbl("cpu")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stat("プレイヤー", "${s["online"].arr().size} / ${s.int("max_players") ?: "-"}", Modifier.weight(1f))
-            Stat("TPS", tps?.let { String.format("%.1f", it) } ?: "-", Modifier.weight(1f), color = if ((tps ?: 20.0) >= 18) C.accent else C.warn)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stat("メモリ", if (mem != null) fmtMb(mem) + (xmx?.let { " / " + fmtMb(it) } ?: "") else "-", Modifier.weight(1f), ratio = if (mem != null && xmx != null && xmx > 0) (mem / xmx).toFloat() else null)
-            Stat("CPU", cpu?.let { "${it.toInt()} %" } ?: "-", Modifier.weight(1f), ratio = cpu?.let { (it / 100).toFloat() }, barColor = C.accent)
-        }
-        val pub = s.o("public")
-        Card {
-            Title("参加用アドレス")
-            val rows = listOf("LAN" to pub.str("lan"), "IPv4" to pub.str("v4"), "IPv6" to pub.str("v6")).filter { it.second != null }
-            if (rows.isEmpty()) Muted("ポート ${s.int("port") ?: "-"}")
-            rows.forEach { (k, v) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Muted(k, Modifier.width(40.dp))
-                    Text(v!!, color = C.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    SmallBtn("コピー") { clip.setText(AnnotatedString(v)); toast("コピーしました") }
-                }
-            }
-        }
-        val online = s["online"].arr().mapNotNull { it.prim()?.content }
-        Card {
-            Title("オンライン(${online.size})")
-            if (online.isEmpty()) Muted(if (s.s("state") == "RUNNING") "だれもいません" else "サーバーが止まっています")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                online.forEach { Text(it, color = C.text, fontSize = 13.sp, modifier = Modifier.background(C.line, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 4.dp)) }
-            }
-        }
-        Card {
-            Title("最近のログ")
-            if (logs.isEmpty()) Muted("ありません")
-            logs.forEach { Text(it, color = C.consoleText, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, maxLines = 2) }
-        }
     }
 }
 
-private val RELOAD_ON = setOf("state", "players")
-private val ERROR_RE = Regex("\\b(ERROR|SEVERE|FATAL)\\b")
-private val WARN_RE = Regex("\\b(WARN|WARNING)\\b")
-
-private fun lineColor(t: String): Color = when {
-    t.startsWith("[MCSM]") || t.contains("[MCSM]") -> C.blue
-    ERROR_RE.containsMatchIn(t) -> C.danger
-    WARN_RE.containsMatchIn(t) -> C.warn
-    t.startsWith(">") -> C.muted
-    else -> C.consoleText
-}
-
-/** コンソールの1行。色は届いたときに1回だけ決める(ログが流れるたびに全部の行を調べ直さない)。 */
-private class LogLine(val id: Long, val text: String, val color: Color)
-
+/** 統合版公式: 新しいバージョンのお知らせ(タブの上)。 */
 @Composable
-fun ConsoleTab(s: JsonObject) {
+private fun UpdateCard(s: JsonObject, tick: Int) {
     val name = s.s("name")
-    val lines = remember(name) { mutableStateListOf<LogLine>() }
-    val counter = remember(name) { longArrayOf(0) }
-    fun line(t: String) = LogLine(counter[0]++, t, lineColor(t))
-    var previous by remember(name) { mutableStateOf(false) }
-    var filter by remember { mutableStateOf(0) } // 0=すべて 1=警告 2=エラー
-    var follow by remember { mutableStateOf(true) }
-    var cmd by remember { mutableStateOf("") }
+    var u by remember(name) { mutableStateOf<JsonObject?>(null) }
+    suspend fun load() { u = runCatching { api().get(sp(name) + "/bds-update").obj() }.getOrNull() }
+    LaunchedEffect(name, s.s("state"), tick) { load() } // アップデートの間は止まって動き直す
     val run = rememberRunner()
-    val listState = rememberLazyListState()
-    LaunchedEffect(name) {
-        runCatching {
-            val d = api().get(sp(name) + "/console?lines=500").obj()
-            previous = d.bool("previous")
-            lines.clear()
-            lines.addAll(d["lines"].arr().mapNotNull { it.prim()?.content?.let(::line) })
-        }
-        McsmApp.instance.session.events.collect { e ->
-            if (e.s("type") == "resync") { // 画面を閉じていた間のログを読み直す
-                runCatching { api().get(sp(name) + "/console?lines=500").obj() }.getOrNull()?.let { d ->
-                    lines.clear()
-                    lines.addAll(d["lines"].arr().mapNotNull { it.prim()?.content?.let(::line) })
-                }
-            }
-            if (e.s("type") == "log" && e.s("server") == name) {
-                lines.add(line(e.s("text")))
-                if (lines.size > 3000) lines.removeRange(0, lines.size - 3000)
-            }
-        }
-    }
-    val filtered by remember(name) {
-        androidx.compose.runtime.derivedStateOf {
-            when (filter) {
-                1 -> lines.filter { it.color == C.warn || it.color == C.danger }
-                2 -> lines.filter { it.color == C.danger }
-                else -> emptyList()
-            }
-        }
-    }
-    val shown: List<LogLine> = if (filter == 0) lines else filtered
-    LaunchedEffect(shown.size, follow) { if (follow && shown.isNotEmpty()) listState.scrollToItem(shown.size - 1) }
-    Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("すべて", "警告", "エラー").forEachIndexed { i, l -> Chip(l, filter == i) { filter = i } }
-            Box(Modifier.weight(1f))
-            Muted("自動スクロール")
-            Toggle(follow) { follow = it }
-        }
-        Box(
-            Modifier.weight(1f).fillMaxWidth().background(C.console, RoundedCornerShape(10.dp)).border(1.dp, C.line, RoundedCornerShape(10.dp)).padding(8.dp),
-        ) {
-            SelectionContainer {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    if (previous && lines.isNotEmpty()) item { Text("— 前回の起動のログ —", color = C.dim, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace) }
-                    items(shown, key = { it.id }) { l -> Text(l.text, color = if (previous) C.dim else l.color, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp) }
+    var confirm by remember { mutableStateOf<Confirm?>(null) }
+    ConfirmDialog(confirm) { confirm = null }
+    val x = u ?: return
+    if (!x.bool("available") || (name + "\n" + x.s("latest")) in updSkip) return
+    val online = LocalOnline.current
+    Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Card {
+            Title("新しいバージョンがあります: ${x.s("latest")}(今は ${x.s("current")})")
+            Muted("統合版は、クライアントとサーバーのバージョンが違うと入れません。スマホ・Switch などが自動で更新されたら、サーバーも合わせてください。", size = 13)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("あとで") { updSkip.add(name + "\n" + x.s("latest")) }
+                if (can("admin")) Btn(if (x.bool("updating")) "アップデートしています…" else "アップデートする", kind = Kind.PRIMARY, enabled = online && !x.bool("updating")) {
+                    val n = x.int("online") ?: 0
+                    val q = if (n > 0) "$n 人が遊んでいます。止めて ${x.s("latest")} にアップデートしてもいいですか?"
+                    else "${x.s("latest")} にアップデートします。先にバックアップを作り、" + if (x.bool("running")) "サーバーを止めて入れ替えてから、起動し直します。" else "入れ替えます。"
+                    confirm = Confirm("アップデート", q, "アップデートする", false) {
+                        run.run("アップデートしています…") { api().post(sp(name) + "/bds-update", jsonOf("force" to (n > 0))); load() }
+                    }
                 }
             }
         }
-        if (can("operator")) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("list", "save-all", "say ", "time set day", "weather clear").forEach { c -> Chip(c.trim(), false) { if (c.endsWith(" ")) cmd = c else send(run, name, c) } }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Field(cmd, { cmd = it }, "コマンド(例: say こんにちは)", Modifier.weight(1f))
-                Btn("送信", kind = Kind.PRIMARY, enabled = cmd.isNotBlank()) { send(run, name, cmd.trim()); cmd = "" }
-            }
-        }
     }
-}
-
-private fun send(run: Runner, name: String, text: String) {
-    run.run { api().post(sp(name) + "/command", jsonOf("text" to text)) }
 }
 
 @Composable

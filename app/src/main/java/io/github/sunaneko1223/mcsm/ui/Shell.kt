@@ -219,7 +219,7 @@ fun AccountScreen() {
     val pc by McsmApp.instance.session.pc.collectAsState()
     Column(Modifier.fillMaxSize()) {
         Header("アカウント")
-        TabBody {
+        TabScroll {
             Card {
                 Title(pc?.account?.ifEmpty { "-" } ?: "-")
                 Muted(mapOf("admin" to "管理者", "operator" to "オペレーター", "viewer" to "見るだけ")[pc?.role] ?: "")

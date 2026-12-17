@@ -68,6 +68,8 @@ class Nav(start: Route) {
     val top: Route get() = stack.last()
     fun go(r: Route) { stack.add(r) }
     fun replace(r: Route) { stack.clear(); stack.add(r) }
+    /** いまの画面を、戻る履歴を増やさずに差し替える(サーバーの中のタブの切り替え)。 */
+    fun swap(r: Route) { stack[stack.lastIndex] = r }
     fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
 }
 
@@ -143,7 +145,7 @@ fun AppRoot(openServer: String?) {
                             Route.Banned -> BannedScreen()
                             Route.Dash -> names?.let { n -> LaunchedEffect(Unit) { nav.openDash(n) } } // 名前を読むまで待つ
                             Route.List -> ServerListScreen()
-                            is Route.Server -> ServerScreen(r.name)
+                            is Route.Server -> ServerScreen(r.name, r.tab)
                             Route.Create -> CreateScreen()
                             Route.Account -> AccountScreen()
                             Route.Remote -> RemoteScreen()
@@ -162,7 +164,7 @@ fun AppRoot(openServer: String?) {
 
 /** 画面のキー(Web版 viewKey の前半)。作成のときはサーバー名の組を見ない。 */
 private fun routeKey(r: Route) = when (r) {
-    is Route.Server -> "server:${r.name}:${r.tab}"
+    is Route.Server -> "server:${r.name}" // タブを替えても作り直さない(見出しと入力を残す)
     is Route.Create -> "create"
     else -> r.javaClass.simpleName
 }

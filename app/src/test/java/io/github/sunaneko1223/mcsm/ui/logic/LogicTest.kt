@@ -45,11 +45,20 @@ class LogicTest {
 
     @Test fun innerTabsHideForProxy() {
         assertEquals(listOf("dash", "console", "players", "worlds", "plugins", "backups", "schedules", "settings"),
-            Logic.innerTabs("paper", false, false, false).map { it.first })
-        assertFalse(Logic.innerTabs("velocity", true, false, false).any { it.first == "players" || it.first == "worlds" })
-        assertEquals("Addon", Logic.innerTabs("bds", false, true, false).first { it.first == "plugins" }.second)
-        assertEquals("Mod", Logic.innerTabs("fabric", false, false, true).first { it.first == "plugins" }.second)
-        assertEquals("プラグイン", Logic.innerTabs("paper", false, false, false).first { it.first == "plugins" }.second)
+            Logic.innerTabs("paper", false, false, false, true).map { it.first })
+        assertFalse(Logic.innerTabs("velocity", true, false, false, true).any { it.first == "players" || it.first == "worlds" })
+        assertEquals("Addon", Logic.innerTabs("bds", false, true, false, false).first { it.first == "plugins" }.second)
+        assertEquals("Mod", Logic.innerTabs("fabric", false, false, true, true).first { it.first == "plugins" }.second)
+        assertEquals("プラグイン", Logic.innerTabs("paper", false, false, false, true).first { it.first == "plugins" }.second)
+    }
+
+    @Test fun innerTabsHidePluginsWithoutAddons() {
+        // Web: k.addons || k.key === "bds"
+        assertFalse(Logic.innerTabs("vanilla", false, false, false, false).any { it.first == "plugins" })
+        assertTrue(Logic.innerTabs("bds", false, true, false, false).any { it.first == "plugins" })
+        assertTrue(Logic.innerTabs("bds", false, false, false, false).any { it.first == "plugins" })
+        assertEquals("プラグイン・Mod", Logic.innerTabs("mohist", false, false, false, true, "プラグイン・Mod").first { it.first == "plugins" }.second)
+        assertEquals("Addon", Logic.innerTabs("bds", false, true, false, true, "x").first { it.first == "plugins" }.second)
     }
 
     @Test fun historyPushCapsAndSkipsRepeat() {

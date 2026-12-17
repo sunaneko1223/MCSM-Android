@@ -73,73 +73,6 @@ fun <T> rememberLoad(key: Any, events: Set<String> = emptySet(), server: String?
 @Composable
 fun Loading() = Empty("読み込み中…")
 
-// ================= プレイヤー =================
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun PlayersTab(s: JsonObject) {
-    val name = s.s("name")
-    val (d, reload) = rememberLoad(name, setOf("players", "state"), name) { api().get(sp(name) + "/players").obj() }
-    val run = rememberRunner()
-    var prompt by remember { mutableStateOf<Prompt?>(null) }
-    PromptDialog(prompt) { prompt = null }
-    val op = can("operator")
-    fun act(action: String, target: String, reason: String = "") =
-        run.run("しました") { api().post(sp(name) + "/players", jsonOf("action" to action, "target" to target, "reason" to reason)); reload() }
-    TabBody {
-        if (d == null) { Loading(); return@TabBody }
-        val style = d.s("style")
-        val bds = style == "bds"
-        val online = d.strs("online")
-        Card {
-            Title("オンライン(${online.size})")
-            if (online.isEmpty()) Muted(if (d.bool("running")) "だれもいません" else "サーバーが止まっています")
-            online.forEach { n ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(n, color = C.text, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (op) {
-                        SmallBtn("OP") { act("op", n) }
-                        SmallBtn("キック") { prompt = Prompt("$n をキック", "理由(なくてもよい)", ok = "キック") { act("kick", n, it) } }
-                        if (!bds) SmallBtn("BAN", danger = true) { prompt = Prompt("$n をBAN", "理由(なくてもよい)", ok = "BAN") { act("ban", n, it) } }
-                    }
-                }
-            }
-        }
-        val ph = if (bds || style == "txt") "ゲーマータグ" else "プレイヤー名"
-        PlayerSection("OP", d.a("ops").map { it.obj() }, "deop", "op", "OPにする", ph, op, ::act)
-        PlayerSection(if (bds) "許可リスト(Allowlist)" else "ホワイトリスト", d.a("whitelist").map { it.obj() }, "whitelist_remove", "whitelist_add", "追加", ph, op, ::act)
-        if (!bds) PlayerSection("BAN", d.a("bans").map { it.obj() }, "pardon", "ban", "BANする", ph, op, ::act)
-        if (!bds && d.a("ipbans").isNotEmpty()) PlayerSection("IP の BAN", d.a("ipbans").map { it.obj() }, "pardon_ip", null, "", "", op, ::act)
-    }
-}
-
-@Composable
-private fun PlayerSection(
-    title: String, items: List<JsonObject>, removeAct: String, addAct: String?, addLabel: String, ph: String, op: Boolean,
-    act: (String, String, String) -> Unit,
-) {
-    var v by remember { mutableStateOf("") }
-    Card {
-        Title("$title(${items.size})")
-        if (items.isEmpty()) Muted("いません")
-        items.forEach { i ->
-            val who = i.str("name") ?: i.s("ip")
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(who, color = C.text)
-                    i.str("reason")?.takeIf { it.isNotBlank() }?.let { Muted(it) }
-                }
-                if (op) SmallBtn("外す") { act(removeAct, who, "") }
-            }
-        }
-        if (op && addAct != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field(v, { v = it }, ph, Modifier.weight(1f))
-                Btn(addLabel, enabled = v.isNotBlank()) { act(addAct, v.trim(), ""); v = "" }
-            }
-        }
-    }
-}
-
 /** PC の仕事(取り込み・書き出し)が終わるまで待つ。 */
 suspend fun waitJob(id: String, onProgress: (JsonObject) -> Unit = {}): JsonObject {
     val events = McsmApp.instance.session.events
@@ -227,8 +160,8 @@ fun WorldsTab(s: JsonObject) {
             }
         }
     }
-    TabBody {
-        if (d == null) { Loading(); return@TabBody }
+    TabScroll {
+        if (d == null) { Loading(); return@TabScroll }
         Card {
             Title("ワールド")
             d.a("worlds").map { it.obj() }.forEach { w ->
@@ -308,14 +241,14 @@ fun BackupsTab(s: JsonObject) {
     var prompt by remember { mutableStateOf<Prompt?>(null) }
     ConfirmDialog(confirm) { confirm = null }
     PromptDialog(prompt) { prompt = null }
-    TabBody {
+    TabScroll {
         if (can("operator")) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field(note, { note = it }, "メモ(なくてもよい)", Modifier.weight(1f))
                 Btn("今すぐ", kind = Kind.PRIMARY) { run.run("バックアップを始めました") { api().post(sp(name) + "/backups", jsonOf("note" to note)); note = "" } }
             }
         }
-        if (d == null) { Loading(); return@TabBody }
+        if (d == null) { Loading(); return@TabScroll }
         val list = d.a("backups").map { it.obj() }
         Card {
             Title("バックアップ(${list.size})")
@@ -366,8 +299,8 @@ fun SchedulesTab(s: JsonObject) {
     var days by remember { mutableStateOf((0..6).toSet()) }
     var cmd by remember { mutableStateOf("") }
     var notify by remember { mutableStateOf(5) }
-    TabBody {
-        if (d == null) { Loading(); return@TabBody }
+    TabScroll {
+        if (d == null) { Loading(); return@TabScroll }
         val tasks = d.a("tasks").map { it.obj() }
         Card {
             Title("スケジュール(${tasks.size})")
