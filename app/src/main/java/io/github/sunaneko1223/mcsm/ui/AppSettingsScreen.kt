@@ -66,7 +66,7 @@ fun AppSettingsScreen() {
                         }
                         Muted("${p?.name ?: ""} ・ ${p?.urls?.firstOrNull() ?: ""}", maxLinesOne = true)
                     }
-                    SmallBtn("PCを切り替え") { nav.go(Route.Pcs) }
+                    SmallBtn("PCを切り替え") { nav.go(Route.PcList) }
                 }
             }
             DiscordLinkCard(ROLE_LABEL[p?.role] ?: "")
@@ -76,7 +76,7 @@ fun AppSettingsScreen() {
                 val mode = when (n.modeEnum) { NotifyMode.LIVE -> "すぐ届く(常駐)"; NotifyMode.POLL -> "15分ごと"; NotifyMode.OFF -> "オフ" }
                 SetRow("通知", "$mode ・ 落ちた・起動した / 入った・出た / 確認", onClick = { nav.go(Route.Notify) }) { Muted("›", size = 18) }
                 Divider()
-                SetRow("PC の一覧", "QR で追加・切り替え", onClick = { nav.go(Route.Pcs) }) { Muted("›", size = 18) }
+                SetRow("PC の一覧", "QR で追加・切り替え", onClick = { nav.go(Route.PcList) }) { Muted("›", size = 18) }
                 Divider()
                 SetRow("アプリの更新", update, onClick = {
                     update = "確かめています…"
@@ -98,7 +98,7 @@ fun AppSettingsScreen() {
                 Divider()
                 SetRow("Java", "入っている Java を見る", onClick = { if (can("admin")) nav.go(Route.Java) else toast("管理者だけが見られます") }) { Muted("›", size = 18) }
                 Divider()
-                SetRow("API & Remote", "アカウント・端末・招待リンク", onClick = { nav.replace(Route.Home(2)) }) { Muted("›", size = 18) }
+                SetRow("API & Remote", "アカウント・端末・招待リンク", onClick = { nav.replace(Route.Remote) }) { Muted("›", size = 18) }
                 Divider()
                 SetRow("アプリについて", "MCSM Android ${BuildConfig.VERSION_NAME} ・ MIT License") {}
             }
@@ -108,46 +108,6 @@ fun AppSettingsScreen() {
                         runCatching { session.api!!.auth("POST", "/logout") }
                         session.stopEvents()
                         nav.replace(Route.Login())
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PcsScreen() {
-    val nav = LocalNav.current
-    val session = McsmApp.instance.session
-    val pc by session.pc.collectAsState()
-    var pcs by remember { mutableStateOf(McsmApp.instance.store.pcs) }
-    var confirm by remember { mutableStateOf<Confirm?>(null) }
-    val scope = rememberCoroutineScope()
-    ConfirmDialog(confirm) { confirm = null }
-    Column(Modifier.fillMaxSize()) {
-        Header("PC の一覧", back = { nav.back() })
-        TabBody {
-            Btn("+ PC を追加(QR)", Modifier.fillMaxWidth(), Kind.PRIMARY) { nav.go(Route.AddPc) }
-            pcs.forEach { p ->
-                Card(onClick = {
-                    session.select(p)
-                    scope.launch { checkAuth(nav) }
-                }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(p.name, color = C.text, fontWeight = FontWeight.Bold)
-                                if (p.id == pc?.id) Pill("使用中", C.accent, androidx.compose.ui.graphics.Color(0xFF123A2C))
-                            }
-                            Muted((if (p.account.isNotEmpty()) "${p.account} ・ " else "") + p.urls.joinToString("  "))
-                        }
-                        SmallBtn("外す", danger = true) {
-                            confirm = Confirm("PC を外す", "${p.name} をこのアプリから外します(PC の MCSM には何もしません)。", "外す", true) {
-                                session.forget(p.id)
-                                pcs = McsmApp.instance.store.pcs
-                                if (pcs.isEmpty()) nav.replace(Route.AddPc)
-                            }
-                        }
                     }
                 }
             }

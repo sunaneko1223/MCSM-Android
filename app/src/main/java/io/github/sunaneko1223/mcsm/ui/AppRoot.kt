@@ -10,30 +10,22 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.arr
@@ -42,19 +34,27 @@ import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
+import io.github.sunaneko1223.mcsm.ui.logic.JobsState
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.launch
 
 /** 画面の行き先。 */
 sealed interface Route {
     data object Loading : Route
+    data object PcList : Route
     data object AddPc : Route
     data class Login(val note: String = "") : Route
     data class Signup(val invite: String) : Route
     data class Waiting(val code: String, val kind: String) : Route
-    data class Home(val tab: Int) : Route // 0=ダッシュボード 1=サーバー一覧 2=API&Remote 3=アプリ設定
-    data class Server(val name: String) : Route
+    data object Banned : Route
+    data object Dash : Route
+    data object List : Route
+    data class Server(val name: String, val tab: String = "dash") : Route
     data object Create : Route
-    data object Pcs : Route
+    data object Account : Route
+    data object Remote : Route
+    data object AppSettings : Route
+    // 設定の中の画面(あとで AppSettings に畳む)
     data object Notify : Route
     data object Java : Route
 }
@@ -75,51 +75,97 @@ fun AppRoot(openServer: String?) {
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val toast: (String) -> Unit = { m -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m) } }
+    val jobs = remember { JobsState() }
+    val sink = remember { EventSink() }
+    val pc by session.pc.collectAsState()
 
-    // 起動したとき: PC がなければ追加、あればログインの状態を確かめる
-    LaunchedEffect(Unit) { checkAuth(nav, openServer, toast) }
+    // 起動したとき: 前回の PC に入る(なければ PC の一覧)。ログインの状態は入ってから確かめる
+    LaunchedEffect(Unit) {
+        val store = session.store
+        val id = Logic.startRoute(store.pcs, store.lastPcId)
+        if (id == "pcs") { nav.replace(Route.PcList); return@LaunchedEffect }
+        if (session.pc.value?.id != id) store.pcs.firstOrNull { it.id == id }?.let { session.select(it) }
+        checkAuth(nav, openServer, toast)
+    }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
 
-    CompositionLocalProvider(LocalToast provides toast, LocalNav provides nav) {
+    // 知らせを受けるのはここだけ。サーバーの増減は名前の組に反映し、それ以外は今の画面に渡す
+    var namesTick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        session.events.collect { e ->
+            if (e.s("type") in listOf("servers", "resync")) namesTick++
+            sink.handler?.invoke(e)
+        }
+    }
+    val top = nav.top
+    var names by remember(pc?.id) { mutableStateOf(emptySet<String>()) }
+    val inShell = top.inShell()
+    LaunchedEffect(pc?.id, namesTick, inShell) {
+        if (!inShell) return@LaunchedEffect
+        try {
+            names = session.api!!.get("/servers").arr().map { it.obj().s("name") }.toCollection(LinkedHashSet())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { /* 前の名前のまま */ }
+    }
+    // 画面のキーかサーバー名の組が変わったときだけ、画面全体を作り直す
+    val renderKey = remember { object { var gen = 0; var last: Pair<String, Set<String>>? = null } }
+    val vk = routeKey(top) to names
+    if (Logic.needsFullRender(renderKey.last, vk)) { renderKey.gen++; renderKey.last = vk }
+
+    CompositionLocalProvider(
+        LocalToast provides toast, LocalNav provides nav, LocalJobs provides jobs, LocalEventSink provides sink,
+        LocalServerNames provides names,
+    ) {
         Box(Modifier.fillMaxSize().background(C.bg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (val r = nav.top) {
-                        Route.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
-                        Route.AddPc -> AddPcScreen()
-                        is Route.Login -> LoginScreen(r.note)
-                        is Route.Signup -> SignupScreen(r.invite)
-                        is Route.Waiting -> WaitingScreen(r.code, r.kind)
-                        is Route.Home -> when (r.tab) {
-                            0 -> DashboardHome()
-                            1 -> ServerListScreen()
-                            2 -> RemoteScreen()
-                            else -> AppSettingsScreen()
+                val screen: @Composable () -> Unit = {
+                    key(renderKey.gen) {
+                        when (val r = top) {
+                            Route.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
+                            Route.PcList -> PcsScreen()
+                            Route.AddPc -> AddPcScreen()
+                            is Route.Login -> LoginScreen(r.note)
+                            is Route.Signup -> SignupScreen(r.invite)
+                            is Route.Waiting -> WaitingScreen(r.code, r.kind)
+                            Route.Banned -> BannedScreen()
+                            Route.Dash -> LaunchedEffect(Unit) { nav.openDash(names) }
+                            Route.List -> ServerListScreen()
+                            is Route.Server -> ServerScreen(r.name)
+                            Route.Create -> CreateScreen()
+                            Route.Account -> AccountScreen()
+                            Route.Remote -> RemoteScreen()
+                            Route.AppSettings -> AppSettingsScreen()
+                            Route.Notify -> NotifyScreen()
+                            Route.Java -> JavaScreen()
                         }
-                        is Route.Server -> ServerScreen(r.name)
-                        Route.Create -> CreateScreen()
-                        Route.Pcs -> PcsScreen()
-                        Route.Notify -> NotifyScreen()
-                        Route.Java -> JavaScreen()
                     }
                 }
-                val top = nav.top
-                if (top is Route.Home || top is Route.Server) BottomBar(nav, top)
+                if (top.inShell()) Shell(top, screen) else screen()
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = androidx.compose.ui.unit.Dp(80f)))
         }
     }
-    val pc by session.pc.collectAsState()
-    LaunchedEffect(pc?.id) { if (pc != null && nav.top !is Route.Loading) session.restartEvents() }
+}
+
+/** 画面のキー(Web版 viewKey の前半)。作成のときはサーバー名の組を見ない。 */
+private fun routeKey(r: Route) = when (r) {
+    is Route.Server -> "server:${r.name}:${r.tab}"
+    is Route.Create -> "create"
+    else -> r.javaClass.simpleName
 }
 
 val LocalNav = androidx.compose.runtime.staticCompositionLocalOf<Nav> { error("no nav") }
 
-/** PC にログインの状態を聞いて、行き先を決める。 */
+/** PC にログインの状態を聞いて、行き先を決める。つながらないときは、ログイン済みの PC ならその PC の画面(帯つき)に入る。 */
 suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> Unit)? = null) {
     val session = McsmApp.instance.session
     val api = session.api ?: run { nav.replace(Route.AddPc); return }
+    val enter = {
+        nav.replace(Route.List)
+        if (openServer != null) nav.go(Route.Server(openServer))
+    }
     try {
         val st = api.auth("GET", "/status").obj()
         api.rememberPcId(st.s("pc_id")) // 招待を使わずにつないだ PC でも、次のログインから端末の印を送る
@@ -131,68 +177,23 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
                 session.addUrls(st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
                 if ((st.int("api") ?: 0) < 1) toast?.invoke("PC の MCSM が古いようです。PC の MCSM を更新してください")
                 session.restartEvents()
-                nav.replace(Route.Home(1))
-                if (openServer != null) nav.go(Route.Server(openServer))
+                enter()
             }
             "pending" -> nav.replace(Route.Waiting(st.s("code"), st.s("kind")))
             else -> nav.replace(Route.Login())
         }
     } catch (e: ApiException) {
-        nav.replace(Route.Login(e.message ?: ""))
+        if (e.code == "banned") nav.replace(Route.Banned) else nav.replace(Route.Login(e.message ?: ""))
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: java.io.IOException) {
-        nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか確かめてください。(${e.javaClass.simpleName}: ${e.message ?: ""})"))
+        if (session.pc.value?.token.isNullOrEmpty()) {
+            nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか確かめてください。(${e.javaClass.simpleName}: ${e.message ?: ""})"))
+        } else {
+            session.restartEvents() // つながるまで、つなぎ直し続ける
+            enter()
+        }
     } catch (e: Exception) {
         nav.replace(Route.Login("うまくいきませんでした(${e.javaClass.simpleName}: ${e.message ?: ""})"))
-    }
-}
-
-@Composable
-private fun BottomBar(nav: Nav, top: Route) {
-    val sel = when (top) {
-        is Route.Home -> top.tab
-        is Route.Server -> 0
-        else -> -1
-    }
-    val items = listOf(
-        Triple("ダッシュボード", Icons.Filled.Home, 0),
-        Triple("サーバー一覧", Icons.AutoMirrored.Filled.List, 1),
-        Triple("API&Remote", Icons.Filled.Share, 2),
-        Triple("アプリ設定", Icons.Filled.Settings, 3),
-    )
-    NavigationBar(containerColor = C.panel) {
-        for ((label, icon, i) in items) {
-            NavigationBarItem(
-                selected = sel == i,
-                onClick = {
-                    val last = McsmApp.instance.store.lastServer
-                    if (i == 0 && last != null) {
-                        nav.replace(Route.Home(1))
-                        nav.go(Route.Server(last))
-                    } else {
-                        nav.replace(Route.Home(i))
-                    }
-                },
-                icon = { Icon(icon, contentDescription = null) },
-                label = { Text(label, fontSize = 11.sp) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = C.accent, selectedTextColor = C.accent, indicatorColor = C.card,
-                    unselectedIconColor = C.muted, unselectedTextColor = C.muted,
-                ),
-            )
-        }
-    }
-}
-
-/** 「ダッシュボード」: 最後に開いたサーバー。まだなければ一覧。 */
-@Composable
-private fun DashboardHome() {
-    val nav = LocalNav.current
-    val last = McsmApp.instance.store.lastServer
-    LaunchedEffect(last) {
-        if (last != null) {
-            nav.replace(Route.Home(1)); nav.go(Route.Server(last))
-        } else nav.replace(Route.Home(1))
     }
 }

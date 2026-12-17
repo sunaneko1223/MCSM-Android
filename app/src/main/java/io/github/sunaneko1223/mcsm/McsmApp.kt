@@ -115,10 +115,12 @@ class Session(val store: Store) {
         val a = api ?: return
         eventJob = scope.launch {
             var wait = 1000L
+            var down = false
             while (isActive) {
                 try {
                     a.events().collect {
                         connected.value = true
+                        if (down) { down = false; _events.emit(resyncEvent()) } // 切れていた間の変化を画面に読み直させる
                         wait = 1000L
                         _events.emit(it)
                     }
@@ -129,11 +131,14 @@ class Session(val store: Store) {
                     connected.value = false
                 }
                 connected.value = false
+                down = true
                 delay(wait)
                 wait = (wait * 2).coerceAtMost(30_000L)
             }
         }
     }
+
+    private fun resyncEvent() = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }
 
     fun stopEvents() {
         eventJob?.cancel()
@@ -153,6 +158,6 @@ class Session(val store: Store) {
         if (!paused) return
         paused = false
         restartEvents()
-        scope.launch { _events.emit(kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }) }
+        scope.launch { _events.emit(resyncEvent()) }
     }
 }

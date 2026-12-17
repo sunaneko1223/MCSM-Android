@@ -140,4 +140,12 @@ object Logic {
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
+
+    /** 起動して最初に出す所。"pcs"(PC の一覧)か、前回の PC の id。 */
+    fun startRoute(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, lastPcId: String?): String =
+        pcs.firstOrNull { it.id == lastPcId }?.id ?: "pcs"
+
+    /** 画面全体を作り直すか。(画面のキー, サーバー名の組)。作成画面は名前の組を見ない(書きかけが消えるため)。 */
+    fun needsFullRender(old: Pair<String, Set<String>>?, new: Pair<String, Set<String>>): Boolean =
+        old == null || old.first != new.first || (new.first != "create" && old.second != new.second)
 }

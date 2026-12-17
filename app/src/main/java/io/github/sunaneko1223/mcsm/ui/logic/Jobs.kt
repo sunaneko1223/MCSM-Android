@@ -1,0 +1,53 @@
+package io.github.sunaneko1223.mcsm.ui.logic
+
+import io.github.sunaneko1223.mcsm.data.int
+import io.github.sunaneko1223.mcsm.data.s
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
+
+/** state: running / done / failed / cancelled。local は、この端末から送っているもの。 */
+data class JobItem(val id: String, val label: String, val percent: Int?, val state: String, val local: Boolean)
+
+/** 作業の帯に出すもの。この端末の送信(local)と、PC の /jobs(remote)を 1 つにまとめる。 */
+class JobsState {
+    private val _items = MutableStateFlow<List<JobItem>>(emptyList())
+    val items: StateFlow<List<JobItem>> = _items
+    private val cancels = HashMap<String, () -> Unit>()
+
+    fun startLocal(id: String, label: String, cancel: () -> Unit) {
+        synchronized(cancels) { cancels[id] = cancel }
+        _items.update { it.filter { j -> j.id != id } + JobItem(id, label, null, "running", true) }
+    }
+
+    fun progress(id: String, done: Long, total: Long) = change(id) {
+        it.copy(percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else null)
+    }
+
+    fun finish(id: String, ok: Boolean, message: String) {
+        synchronized(cancels) { cancels.remove(id) }
+        change(id) { it.copy(label = message, state = if (ok) "done" else "failed", percent = if (ok) 100 else it.percent) }
+    }
+
+    /** PC の /jobs。動いているものだけ残し、この端末の送信は消さない。 */
+    fun mergeRemote(jobs: List<JsonObject>) {
+        val remote = jobs.filter { it.s("state") == "running" }.map {
+            JobItem(it.s("id"), "${it.s("name")}: ${it.s("stage").ifEmpty { "作業中" }}", it.int("percent"), "running", false)
+        }
+        _items.update { cur -> cur.filter { it.local } + remote }
+    }
+
+    /** PC を替えるとき: 送信中のものをやめ、前の PC の作業は消す。 */
+    fun switchPc() {
+        val running = _items.value.filter { it.local && it.state == "running" }
+        for (j in running) synchronized(cancels) { cancels.remove(j.id) }?.invoke()
+        _items.update { cur -> cur.filter { it.local }.map { if (it.state == "running") it.copy(state = "cancelled", label = "やめました", percent = null) else it } }
+    }
+
+    /** 終わったもの(完了・失敗・やめた)を帯から消す。 */
+    fun dismissFinished() = _items.update { cur -> cur.filter { it.state == "running" } }
+
+    private fun change(id: String, f: (JobItem) -> JobItem) =
+        _items.update { cur -> cur.map { if (it.id == id) f(it) else it } }
+}

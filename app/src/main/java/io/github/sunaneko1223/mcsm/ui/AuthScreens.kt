@@ -107,7 +107,7 @@ fun AddPcScreen() {
         Field(url, { url = it }, "アドレス(例: http://192.168.1.20:8790)")
         Btn("つなぐ", Modifier.fillMaxWidth(), enabled = url.isNotBlank()) { connect(url, nav, toast, run) }
         if (McsmApp.instance.store.pcs.isNotEmpty()) {
-            Btn("戻る", Modifier.fillMaxWidth()) { if (!nav.back()) nav.replace(Route.Home(1)) }
+            Btn("戻る", Modifier.fillMaxWidth()) { if (!nav.back()) nav.replace(Route.List) }
         }
     }
 }
@@ -158,6 +158,18 @@ fun LoginScreen(note: String) {
         }
         Muted("初めての端末は、PC の MCSM で「許可」が必要です。アカウントは PC で作った招待リンクから作れます。", size = 13)
         Btn("別の PC につなぐ", Modifier.fillMaxWidth()) { nav.go(Route.AddPc) }
+    }
+}
+
+@Composable
+fun BannedScreen() {
+    val nav = LocalNav.current
+    val pc = McsmApp.instance.session.pc.value
+    AuthPage {
+        Logo("この端末は使えません")
+        Muted("${pc?.name ?: "この PC"} の持ち主が、この端末からの利用を止めています。", Modifier.fillMaxWidth(), size = 14)
+        Muted("心当たりがないときは、PC の持ち主に聞いてください。", size = 13)
+        Btn("別の PC につなぐ", Modifier.fillMaxWidth()) { nav.replace(Route.PcList) }
     }
 }
 

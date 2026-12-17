@@ -96,7 +96,7 @@ fun ServerScreen(name: String) {
     }
     val srv = s
     Column(Modifier.fillMaxSize()) {
-        Header(name, sub = srv?.let { typeLabel(it) } ?: "", back = { if (!nav.back()) nav.replace(Route.Home(1)) }) {
+        Header(name, sub = srv?.let { typeLabel(it) } ?: "", back = { if (!nav.back()) nav.replace(Route.List) }) {
             srv?.let { StatePill(it.s("state"), it.str("state_label")) }
         }
         if (srv == null) return@Column

@@ -143,4 +143,18 @@ class LogicTest {
         assertEquals(listOf("a"), Logic.notifyKey(listOf(a, b.copy(notify = false))))
         assertEquals(listOf("a"), Logic.notifyKey(listOf(a, b.copy(token = ""))))
     }
+
+    @Test fun startsAtLastPc() {
+        val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", emptyList()); val b = io.github.sunaneko1223.mcsm.data.Pc("b", "B", emptyList())
+        assertEquals("b", Logic.startRoute(listOf(a, b), "b")); assertEquals("pcs", Logic.startRoute(listOf(a, b), "gone"))
+        assertEquals("pcs", Logic.startRoute(emptyList(), null))
+    }
+
+    @Test fun fullRenderOnlyWhenKeyOrSetChanges() {
+        assertFalse(Logic.needsFullRender("list" to setOf("a"), "list" to setOf("a")))
+        assertTrue(Logic.needsFullRender("list" to setOf("a"), "list" to setOf("a", "b")))
+        assertFalse(Logic.needsFullRender("create" to setOf("a"), "create" to setOf("a", "b")))
+        assertTrue(Logic.needsFullRender("list" to setOf("a"), "create" to setOf("a")))
+        assertTrue(Logic.needsFullRender(null, "list" to setOf("a")))
+    }
 }
