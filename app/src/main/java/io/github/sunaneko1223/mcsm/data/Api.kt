@@ -31,7 +31,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, val code: String, message: String) : Exception(message)
+class ApiException(val status: Int, val code: String, message: String, val body: JsonObject? = null) : Exception(message)
 
 val JsonCodec = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -105,7 +105,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             val el = if (text.isBlank()) JsonNull else runCatching { JsonCodec.parseToJsonElement(text) }.getOrElse { JsonNull }
             if (!it.isSuccessful) {
                 val o = el as? JsonObject
-                throw ApiException(it.code, o?.str("error") ?: "", o?.str("message") ?: "エラーが起きました(HTTP ${it.code})")
+                throw ApiException(it.code, o?.str("error") ?: "", o?.str("message") ?: "エラーが起きました(HTTP ${it.code})", o)
             }
             return el
         }

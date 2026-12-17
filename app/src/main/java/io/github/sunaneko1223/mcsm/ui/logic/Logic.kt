@@ -120,5 +120,9 @@ object Logic {
         return if (body.o("detail").a("keys").isNotEmpty()) ConflictKind.FIELDS else ConflictKind.FILE
     }
 
+    fun notifyTargets(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>) = pcs.filter { it.notify }
+
+    fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
+
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
 }

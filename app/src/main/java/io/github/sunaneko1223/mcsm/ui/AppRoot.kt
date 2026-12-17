@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.arr
+import io.github.sunaneko1223.mcsm.data.bool
 import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.prim
@@ -125,7 +126,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
         when (st.s("state")) {
             "ok" -> {
                 val acc = st["account"].obj()
-                session.saveAccount(acc.s("name"), acc.s("role"))
+                session.saveAccount(acc.s("name"), acc.s("role"), acc.bool("owner"))
                 // PC につなげるアドレス(家の中・外)を覚える。今つながっているものは先頭のまま
                 session.addUrls(st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
                 if ((st.int("api") ?: 0) < 1) toast?.invoke("PC の MCSM が古いようです。PC の MCSM を更新してください")

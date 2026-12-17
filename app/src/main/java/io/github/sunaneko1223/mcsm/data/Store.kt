@@ -15,6 +15,9 @@ data class Pc(
     val account: String = "",
     val role: String = "",
     val pcId: String = "", // 招待の確認で PC から受け取る。端末の印(DeviceId)に使う
+    val owner: Boolean = false, // この PC でのアカウントがオーナーか(通知の承認待ちに使う)
+    val notify: Boolean = false, // この PC の通知を受け取るか
+    val lastUsed: Long = 0, // 最後に使った時刻(ミリ秒)
 )
 
 enum class NotifyMode { LIVE, POLL, OFF }
@@ -41,6 +44,11 @@ class Store(context: Context) {
     var currentId: String?
         get() = sp.getString("current", null)
         set(v) = sp.edit().putString("current", v).apply()
+
+    /** 前回入っていた PC。 */
+    var lastPcId: String?
+        get() = sp.getString("last_pc", null)
+        set(v) = sp.edit().putString("last_pc", v).apply()
 
     val current: Pc? get() = pcs.firstOrNull { it.id == currentId } ?: pcs.firstOrNull()
 

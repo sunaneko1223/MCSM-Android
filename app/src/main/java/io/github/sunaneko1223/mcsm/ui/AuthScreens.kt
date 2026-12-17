@@ -121,7 +121,7 @@ private fun connect(text: String, nav: Nav, toast: (String) -> Unit, runner: Run
     }
     val session = McsmApp.instance.session
     val existing = McsmApp.instance.store.pcs.firstOrNull { it.urls.contains(base) }
-    val pc = existing ?: Pc(UUID.randomUUID().toString(), Uri.parse(base).host ?: base, listOf(base))
+    val pc = existing ?: Pc(UUID.randomUUID().toString(), Uri.parse(base).host ?: base, listOf(base), notify = McsmApp.instance.store.pcs.isEmpty())
     session.select(pc)
     runner.run {
         if (invite != null) {

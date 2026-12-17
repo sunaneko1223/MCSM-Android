@@ -57,10 +57,12 @@ class Session(val store: Store) {
     }
 
     fun select(pc: Pc) {
-        store.upsert(pc)
-        store.currentId = pc.id
-        _pc.value = pc
-        api = make(pc)
+        val used = pc.copy(lastUsed = System.currentTimeMillis())
+        store.upsert(used)
+        store.currentId = used.id
+        store.lastPcId = used.id
+        _pc.value = used
+        api = make(used)
         restartEvents()
     }
 
@@ -72,9 +74,9 @@ class Session(val store: Store) {
         restartEvents()
     }
 
-    fun saveAccount(name: String, role: String) {
+    fun saveAccount(name: String, role: String, owner: Boolean) {
         val p = _pc.value ?: return
-        val n = p.copy(account = name, role = role)
+        val n = p.copy(account = name, role = role, owner = owner)
         store.upsert(n)
         _pc.value = n
     }
