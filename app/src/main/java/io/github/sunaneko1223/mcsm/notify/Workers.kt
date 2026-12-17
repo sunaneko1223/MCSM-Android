@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 class EventService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    private var key: List<String>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,7 +55,10 @@ class EventService : Service() {
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, Notifier.SERVICE_ID, n, type)
-        // 呼ばれるたびに、今の PC の一覧でつなぎ直す(通知のオン・オフや PC の追加・削除を反映)
+        // つなぐ PC の顔ぶれが変わったときだけつなぎ直す(画面を開くたびに切ると、つなぎ直しの待ち時間が戻ってしまう)
+        val k = Logic.notifyKey(McsmApp.instance.store.pcs)
+        if (job?.isActive == true && k == key) return START_STICKY
+        key = k
         job?.cancel()
         job = scope.launch { loop() }
         return START_STICKY
@@ -62,10 +66,10 @@ class EventService : Service() {
 
     private suspend fun loop() {
         val store = McsmApp.instance.store
-        val targets = Logic.notifyTargets(store.pcs).filter { it.token.isNotEmpty() }
+        val targets = Logic.notifyKey(store.pcs)
         if (targets.isEmpty()) { stopSelf(); return }
         // PC ごとにつなぐ。つなぎ直しの待ち方は PC ごとに別。job を止めれば全部止まる
-        coroutineScope { targets.forEach { t -> launch { loopPc(store, t.id) } } }
+        coroutineScope { targets.forEach { id -> launch { loopPc(store, id) } } }
         stopSelf()
     }
 

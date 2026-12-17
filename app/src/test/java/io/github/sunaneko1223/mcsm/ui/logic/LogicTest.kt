@@ -134,4 +134,13 @@ class LogicTest {
         assertEquals("PC", m.name)
         assertNull(Logic.mergeApiChange(null, changed)) // 消した PC は戻さない
     }
+
+    @Test fun notifyKeyIsSortedIdsOfReadyTargets() {
+        val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", listOf("x"), token = "t", notify = true)
+        val b = io.github.sunaneko1223.mcsm.data.Pc("b", "B", listOf("y"), token = "t", notify = true)
+        assertEquals(listOf("a", "b"), Logic.notifyKey(listOf(b, a)))
+        assertEquals(Logic.notifyKey(listOf(a, b)), Logic.notifyKey(listOf(b, a.copy(urls = listOf("z"), token = "t2"))))
+        assertEquals(listOf("a"), Logic.notifyKey(listOf(a, b.copy(notify = false))))
+        assertEquals(listOf("a"), Logic.notifyKey(listOf(a, b.copy(token = ""))))
+    }
 }

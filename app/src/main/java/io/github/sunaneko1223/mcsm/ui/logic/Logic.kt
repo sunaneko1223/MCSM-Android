@@ -133,6 +133,10 @@ object Logic {
     fun mergeApiChange(stored: io.github.sunaneko1223.mcsm.data.Pc?, changed: io.github.sunaneko1223.mcsm.data.Pc) =
         stored?.copy(urls = changed.urls, token = changed.token, pcId = changed.pcId)
 
+    /** 常駐でつなぐ PC の顔ぶれ(順不同)。アドレスや鍵はつなぎ直すたびに読み直すので含めない。 */
+    fun notifyKey(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>) =
+        notifyTargets(pcs).filter { it.token.isNotEmpty() }.map { it.id }.sorted()
+
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
