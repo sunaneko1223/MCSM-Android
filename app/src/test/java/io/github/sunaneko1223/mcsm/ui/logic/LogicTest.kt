@@ -163,4 +163,41 @@ class LogicTest {
         assertTrue(Logic.needsFullRender("list" to null, "server" to setOf("a")))
         assertTrue(Logic.needsFullRender(null, "list" to null))
     }
+
+    @Test fun authChecksMatchWeb() {
+        assertEquals("", Logic.checkName("abc_12"))
+        assertEquals("英数字と _ で 3〜16 文字にしてください", Logic.checkName("ab"))
+        assertEquals("英数字と _ で 3〜16 文字にしてください", Logic.checkName("a".repeat(17)))
+        assertEquals("英数字と _ で 3〜16 文字にしてください", Logic.checkName("あいう"))
+        assertEquals(Logic.PwCheck("8 文字以上にしてください", ""), Logic.checkPassword("short", "short"))
+        assertEquals(Logic.PwCheck("", "同じパスワードを入れてください"), Logic.checkPassword("longenough", "other"))
+        assertEquals(Logic.PwCheck("", ""), Logic.checkPassword("longenough", "longenough"))
+    }
+
+    @Test fun codeAndLeftFormats() {
+        assertEquals("123 456", Logic.fmtCode("123456"))
+        assertEquals("12345", Logic.fmtCode("12345"))
+        assertEquals("", Logic.fmtCode(""))
+        assertEquals("1:05", Logic.fmtLeft(65.9))
+        assertEquals("0:00", Logic.fmtLeft(-3.0))
+    }
+
+    @Test fun listMetaEmptyPortAndLabel() {
+        assertEquals("ポート —", Logic.listMeta(j("""{"port":""}""")))
+        assertEquals("PAPER 1.21 ・ ポート 1", Logic.listMeta(j("""{"kind":{"key":"paper"},"info":{"version":"1.21"},"port":1}""")) { it.uppercase() })
+    }
+
+    @Test fun listSummaryCountsRunning() {
+        val a = j("""{"state":"RUNNING"}"""); val b = j("""{"state":"STOPPED"}""")
+        assertEquals("3台 ・ 稼働中 1台", Logic.listSummary(listOf(a, b, b)))
+        assertEquals("0台 ・ 稼働中 0台", Logic.listSummary(emptyList()))
+    }
+
+    @Test fun kindLabelNames() {
+        assertEquals("Paper", Logic.kindLabel("paper"))
+        assertEquals("Legacy Fabric", Logic.kindLabel("legacy_fabric"))
+        assertEquals("PocketMine-MP", Logic.kindLabel("pocketmine"))
+        assertEquals("Bedrock", Logic.kindLabel("bds"))
+        assertEquals("unknown", Logic.kindLabel("unknown"))
+    }
 }

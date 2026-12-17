@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,10 +36,16 @@ import com.journeyapps.barcodescanner.ScanOptions
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.Pc
+import io.github.sunaneko1223.mcsm.data.bool
+import io.github.sunaneko1223.mcsm.data.dbl
+import io.github.sunaneko1223.mcsm.data.o
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
+import kotlinx.serialization.json.JsonObject
 import io.github.sunaneko1223.mcsm.data.jsonOf
 import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.s
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.util.UUID
 
 @Composable
@@ -123,89 +130,247 @@ private fun connect(text: String, nav: Nav, toast: (String) -> Unit, runner: Run
     val existing = McsmApp.instance.store.pcs.firstOrNull { it.urls.contains(base) }
     val pc = existing ?: Pc(UUID.randomUUID().toString(), Uri.parse(base).host ?: base, listOf(base), notify = McsmApp.instance.store.pcs.isEmpty())
     session.select(pc)
-    runner.run {
-        if (invite != null) {
-            val ok = session.api!!.auth("GET", "/invite/$invite").obj()
-            session.api!!.rememberPcId(ok.s("pc_id"))
-            if (ok["ok"]?.toString() == "true") nav.replace(Route.Signup(invite))
-            else toast("この招待リンクは使えません(期限切れ・使用済み)。新しい招待リンクをもらってください")
-        } else {
-            checkAuth(nav)
-        }
-    }
+    if (invite != null) { nav.replace(Route.Signup(invite)); return } // 使えるかは招待の画面で確かめる
+    runner.run { checkAuth(nav) }
 }
+
+
+/** ログインが切れて戻されたときの Route.Login の note(Web版の「ログインが切れました」の上の行)。 */
+const val LOGIN_EXPIRED = "しばらく使っていなかったので、ログインが切れました。"
+
+private val ROLE_TEXT = mapOf(
+    "admin" to "管理者は、サーバーの作成・削除・設定も含めて、すべての操作ができます。",
+    "operator" to "オペレーターは、サーバーの起動・停止・コマンド・バックアップができます。",
+    "viewer" to "「見るだけ」では、サーバーの状態・コンソール・プレイヤー・モニターを見られます。",
+)
+
+private fun pcName() = McsmApp.instance.session.pc.value?.name ?: "PC"
+
+@Composable
+private fun Big(t: String) = Text(t, Modifier.fillMaxWidth(), fontSize = 44.sp, textAlign = TextAlign.Center)
+
+@Composable
+private fun H3(t: String) = Text(t, Modifier.fillMaxWidth(), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+
+@Composable
+private fun P(t: String, size: Int = 14) = Text(t, Modifier.fillMaxWidth(), color = C.muted, fontSize = size.sp, textAlign = TextAlign.Center)
+
+@Composable
+private fun NoteBox(t: String) = Text(
+    t, Modifier.fillMaxWidth().background(C.card, RoundedCornerShape(10.dp)).padding(12.dp),
+    color = C.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun Steps(n: Int) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+    for (i in 1..3) Box(Modifier.size(width = 28.dp, height = 4.dp).background(if (i <= n) C.accent else C.border, RoundedCornerShape(2.dp)))
+}
+
+@Composable
+private fun Hint(text: String, ok: Boolean) {
+    if (text.isNotEmpty()) Text(text, color = if (ok) C.accent else C.danger, fontSize = 12.sp)
+}
+
+private fun isBanned(e: Exception) = (e as? ApiException)?.code == "banned"
 
 @Composable
 fun LoginScreen(note: String) {
     val nav = LocalNav.current
     val run = rememberRunner()
     val pc = McsmApp.instance.session.pc.value
+    var view by remember { mutableStateOf("login") } // login / locked / forgot
+    var lockMsg by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(pc?.account ?: "") }
     var pw by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf(note) }
+    var keep by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember(note) { mutableStateOf(if (note == LOGIN_EXPIRED) "" else note) }
+    val toLogin = { view = "login" }
+    val submit = submit@{
+        if (busy || name.isBlank() || pw.isEmpty()) return@submit
+        busy = true
+        err = ""
+        run.run(onError = { e ->
+            busy = false
+            val a = e as? ApiException
+            when {
+                a?.status == 429 -> { lockMsg = a.message ?: ""; view = "locked" }
+                isBanned(e) -> nav.replace(Route.Banned)
+                else -> err = e.message ?: "ログインできませんでした"
+            }
+        }) {
+            val st = McsmApp.instance.session.api!!.auth(
+                "POST", "/login", jsonOf("name" to name.trim(), "password" to pw, "remember" to keep),
+            ).obj()
+            try {
+                if (st.s("state") == "ok") checkAuth(nav)
+                else nav.replace(Route.Waiting(st.s("code"), st.s("kind"), st.dbl("expires") ?: 0.0))
+            } finally { busy = false }
+        }
+    }
     AuthPage {
-        Logo("PC の MCSM にログイン")
-        if (pc != null) Muted("${pc.name}(${pc.urls.firstOrNull() ?: ""})", Modifier.fillMaxWidth())
-        Field(name, { name = it }, "名前")
-        Field(pw, { pw = it }, "パスワード", password = true)
-        if (err.isNotEmpty()) Muted(err, color = C.danger, size = 13)
-        Btn("ログイン", Modifier.fillMaxWidth(), Kind.PRIMARY, enabled = name.isNotBlank() && pw.isNotEmpty()) {
-            err = ""
-            run.run(onError = { err = it.message ?: "ログインできませんでした" }) {
-                val st = McsmApp.instance.session.api!!.auth("POST", "/login", jsonOf("name" to name.trim(), "password" to pw)).obj()
-                if (st.s("state") == "pending") nav.replace(Route.Waiting(st.s("code"), st.s("kind"))) else checkAuth(nav)
+        when (view) {
+            "locked" -> {
+                Big("⏳"); H3("少し待ってください")
+                P("パスワードを何度もまちがえたので、この端末からのログインを止めています。")
+                NoteBox(lockMsg) // 待つ時間は PC の文言のまま
+                Btn("ログイン画面へ", Modifier.fillMaxWidth(), onClick = toLogin)
+            }
+            "forgot" -> {
+                Big("🔐"); H3("パスワードを忘れたとき")
+                P("PC の持ち主に、PC の MCSM の「アカウント」から\nパスワードを作り直してもらってください。")
+                NoteBox("メールは使っていないので、自分では作り直せません。作り直すと、ほかの端末からはログアウトします。")
+                Btn("ログイン画面へ", Modifier.fillMaxWidth(), onClick = toLogin)
+            }
+            else -> {
+                Logo("🖥 ${pc?.name ?: "PC"}")
+                if (note == LOGIN_EXPIRED) NoteBox(note)
+                Field(name, { name = it }, "名前", onDone = submit)
+                Field(pw, { pw = it }, "パスワード", password = true, onDone = submit)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Toggle(keep) { keep = it }
+                    Text("この端末でログインしたままにする", color = C.text, fontSize = 14.sp)
+                }
+                if (err.isNotEmpty()) Muted(err, color = C.danger, size = 13)
+                Btn("ログイン", Modifier.fillMaxWidth(), Kind.PRIMARY, enabled = !busy && name.isNotBlank() && pw.isNotEmpty()) { submit() }
+                if (err.isNotEmpty()) {
+                    TextButton({ view = "forgot" }) { Text("パスワードを忘れたとき", color = C.accent) }
+                } else {
+                    P("アカウントがない人は、PC の持ち主に\n招待リンク(QR)をもらってください", 13)
+                }
+                Btn("別の PC につなぐ", Modifier.fillMaxWidth()) { nav.go(Route.AddPc) }
             }
         }
-        Muted("初めての端末は、PC の MCSM で「許可」が必要です。アカウントは PC で作った招待リンクから作れます。", size = 13)
-        Btn("別の PC につなぐ", Modifier.fillMaxWidth()) { nav.go(Route.AddPc) }
     }
 }
 
 @Composable
 fun BannedScreen() {
     val nav = LocalNav.current
-    val pc = McsmApp.instance.session.pc.value
     AuthPage {
-        Logo("この端末は使えません")
-        Muted("${pc?.name ?: "この PC"} の持ち主が、この端末からの利用を止めています。", Modifier.fillMaxWidth(), size = 14)
-        Muted("心当たりがないときは、PC の持ち主に聞いてください。", size = 13)
+        Logo("🖥 ${pcName()}")
+        Big("⛔"); H3("この端末は使えません")
+        P("${McsmApp.instance.session.pc.value?.name ?: "この PC"} の持ち主が、この端末からの利用を止めています。")
+        NoteBox("心当たりがないときは、PC の持ち主に聞いてください。")
         Btn("別の PC につなぐ", Modifier.fillMaxWidth()) { nav.replace(Route.PcList) }
     }
 }
 
 @Composable
+private fun InviteBad(message: String?) {
+    val nav = LocalNav.current
+    Big("🔗"); H3("この招待リンクは使えません")
+    P(message?.takeIf { it.isNotEmpty() } ?: "期限が切れたか、もうほかの人が使いました。\n招待リンクは 1 人 1 回だけ使えます。")
+    NoteBox("PC の持ち主に、新しい招待リンクを作ってもらってください。")
+    Btn("ログイン画面へ", Modifier.fillMaxWidth()) { nav.replace(Route.Login()) }
+}
+
+@Composable
 fun SignupScreen(invite: String) {
+    val nav = LocalNav.current
+    var info by remember(invite) { mutableStateOf<JsonObject?>(null) }
+    var bad by remember(invite) { mutableStateOf<String?>(null) } // "" = 決まりの文言
+    var form by remember(invite) { mutableStateOf(false) }
+    LaunchedEffect(invite) {
+        val api = McsmApp.instance.session.api!!
+        try {
+            val o = api.auth("GET", "/invite/$invite").obj()
+            api.rememberPcId(o.s("pc_id"))
+            if (o.bool("ok")) info = o else bad = ""
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isBanned(e)) nav.replace(Route.Banned) else bad = e.message ?: ""
+        }
+    }
+    AuthPage {
+        Logo("🖥 ${pcName()}")
+        val i = info
+        when {
+            bad != null -> InviteBad(bad)
+            i == null -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
+            form -> SignupForm(invite)
+            else -> InviteInfo(i) { form = true }
+        }
+    }
+}
+
+@Composable
+private fun InviteInfo(info: JsonObject, onStart: () -> Unit) {
+    val nav = LocalNav.current
+    val hours = maxOf(1, kotlin.math.ceil(((info.dbl("expires") ?: 0.0) - System.currentTimeMillis() / 1000.0) / 3600).toInt())
+    Steps(1)
+    H3("招待されています")
+    Row(
+        Modifier.fillMaxWidth().background(C.card, RoundedCornerShape(10.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("✉", fontSize = 24.sp)
+        Column {
+            Text("${pcName()} から", color = C.text, fontWeight = FontWeight.Bold)
+            Muted("役割: ${info.s("role_label")} ・ 期限 あと $hours 時間", size = 13)
+        }
+    }
+    Muted("${ROLE_TEXT[info.s("role")] ?: ""}役割は PC の持ち主があとで変えられます。", size = 13)
+    Muted("ほかの PC のアカウントとは別のアカウントになります。", size = 13)
+    Btn("アカウントを作る", Modifier.fillMaxWidth(), Kind.PRIMARY, onClick = onStart)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Muted("もうアカウントがある? ", size = 13)
+        TextButton({ nav.replace(Route.Login()) }) { Text("ログイン", color = C.accent) }
+    }
+}
+
+@Composable
+private fun SignupForm(invite: String) {
     val nav = LocalNav.current
     val run = rememberRunner()
     var name by remember { mutableStateOf("") }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    AuthPage {
-        Logo("アカウントを作る")
-        Muted("PC の MCSM に招待されています。", Modifier.fillMaxWidth())
-        Field(name, { name = it }, "名前(英数字と _ 、3〜16文字)")
-        Field(pw, { pw = it }, "パスワード(8文字以上)", password = true)
-        Field(pw2, { pw2 = it }, "もう一度", password = true)
-        if (err.isNotEmpty()) Muted(err, color = C.danger, size = 13)
-        Btn("作って PC の許可を待つ", Modifier.fillMaxWidth(), Kind.PRIMARY, enabled = name.isNotBlank() && pw.isNotEmpty()) {
-            if (pw != pw2) { err = "パスワードが一致しません"; return@Btn }
-            err = ""
-            run.run(onError = { err = it.message ?: "作れませんでした" }) {
-                val st = McsmApp.instance.session.api!!.auth(
-                    "POST", "/signup", jsonOf("invite" to invite, "name" to name.trim(), "password" to pw),
-                ).obj()
-                nav.replace(Route.Waiting(st.s("code"), st.s("kind")))
+    var taken by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val n = Logic.checkName(name.trim())
+    val c = Logic.checkPassword(pw, pw2)
+    val valid = n.isEmpty() && c.pw.isEmpty() && c.pw2.isEmpty()
+    Steps(2)
+    Field(name, { name = it.take(16); taken = "" }, "名前(英数字と _ 、3〜16 文字)")
+    if (name.isNotEmpty()) { if (taken.isNotEmpty()) Hint(taken, false) else Hint(n.ifEmpty { "✓ 使える形です" }, n.isEmpty()) }
+    Field(pw, { pw = it }, "パスワード(8 文字以上)", password = true)
+    if (pw.isNotEmpty()) Hint(c.pw, false)
+    Field(pw2, { pw2 = it }, "もう一度", password = true)
+    if (pw2.isNotEmpty() && c.pw.isEmpty()) Hint(c.pw2.ifEmpty { "✓ 同じです" }, c.pw2.isEmpty())
+    if (err.isNotEmpty()) Muted(err, color = C.danger, size = 13)
+    Btn("作って、PC の許可を待つ", Modifier.fillMaxWidth(), Kind.PRIMARY, enabled = valid && !busy) {
+        busy = true; err = ""
+        val nm = name.trim()
+        run.run(onError = { e ->
+            busy = false
+            when ((e as? ApiException)?.code) {
+                "banned" -> nav.replace(Route.Banned)
+                "bad_invite" -> nav.replace(Route.Signup(invite)) // 読み直すと「使えません」の画面になる
+                "name_taken" -> taken = e.message ?: ""
+                else -> err = e.message ?: "作れませんでした"
             }
+        }) {
+            val st = McsmApp.instance.session.api!!.auth("POST", "/signup", jsonOf("invite" to invite, "name" to nm, "password" to pw)).obj()
+            nav.replace(Route.Waiting(st.s("code"), st.s("kind"), st.dbl("expires") ?: 0.0, nm))
         }
-        Muted("作ったあと、PC の MCSM で許可されると使えます。この招待リンクは1人だけ使えます。", size = 13)
     }
 }
 
 @Composable
-fun WaitingScreen(code: String, kind: String) {
+fun WaitingScreen(code: String, kind: String, expires: Double = 0.0, name: String = "") {
     val nav = LocalNav.current
     val run = rememberRunner()
+    val isAccount = kind == "account"
+    var denied by remember(code) { mutableStateOf(false) }
+    var done by remember(code) { mutableStateOf<JsonObject?>(null) }
+    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000.0) }
+    LaunchedEffect(code) {
+        while (true) { delay(1000); now = System.currentTimeMillis() / 1000.0 }
+    }
+    // 2 秒ごとに確かめる。前の確認が終わってから次へ。画面が変わったあとに届いた返事は捨てる
     LaunchedEffect(code) {
         while (true) {
             delay(2000)
@@ -214,32 +379,51 @@ fun WaitingScreen(code: String, kind: String) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                null // つながらなければ、次にまた聞く
-            } ?: continue
-            when (st.s("state")) {
-                "pending" -> continue
-                "ok" -> { checkAuth(nav); return@LaunchedEffect }
-                else -> { nav.replace(Route.Login("許可されませんでした(拒否・期限切れ)。もう一度試してください。")); return@LaunchedEffect }
+                null // 少し切れただけなら次で取り直す
+            }
+            ensureActive()
+            when (st?.s("state")) {
+                null, "pending" -> continue
+                "ok" -> { if (isAccount) done = st.o("account") else checkAuth(nav); return@LaunchedEffect }
+                else -> { denied = true; return@LaunchedEffect }
             }
         }
     }
     AuthPage {
-        Logo("PC で許可してください")
-        val what = if (kind == "account") "新しいアカウント" else "新しい端末からのログイン"
-        Text(
-            "PC の MCSM に「$what」が出ています。確認コードが同じか見て、許可してもらってください。",
-            color = C.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            code.chunked(3).joinToString(" "), color = C.text, fontSize = 40.sp, fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), letterSpacing = 6.sp,
-        )
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
-        Muted("5分以内に許可されないと、やり直しになります。", Modifier.fillMaxWidth())
-        Btn("やめる", Modifier.fillMaxWidth()) {
-            run.run {
-                runCatching { McsmApp.instance.session.api!!.auth("POST", "/logout") }
-                nav.replace(Route.Login())
+        Logo("🖥 ${pcName()}")
+        val acc = done
+        when {
+            denied -> {
+                Big("✋"); H3("許可されませんでした")
+                P("PC で「拒否」されたか、5 分たって期限が切れました。")
+                Btn("もう一度ログインする", Modifier.fillMaxWidth(), Kind.PRIMARY) { nav.replace(Route.Login()) }
+            }
+            acc != null -> {
+                Big("🎉"); H3("使えるようになりました")
+                P("${acc.s("name")}(${acc.s("role_label")})でログインしています。")
+                NoteBox("📱 スマホならホーム画面に追加すると、アプリのように開けます。\n💬 Discord とつなぐと、Discord からも操作できます(アカウントの画面から)。")
+                Btn("はじめる", Modifier.fillMaxWidth(), Kind.PRIMARY) { run.run { checkAuth(nav) } }
+            }
+            else -> {
+                if (isAccount) Steps(3)
+                H3(if (isAccount) "あと少しです" else "PC で許可してください")
+                val who = if (name.isNotEmpty()) "新しいアカウント: $name" else "新しいアカウント"
+                P(
+                    if (isAccount) "PC の MCSM に「$who」が出ています。番号が同じか確かめて、許可してもらってください。"
+                    else "はじめての端末です。PC の MCSM に出ている番号が、下と同じか確かめてから許可してもらってください。",
+                )
+                Text(
+                    Logic.fmtCode(code), color = C.text, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), letterSpacing = 6.sp,
+                )
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = C.accent) }
+                if (expires > 0) P("のこり ${Logic.fmtLeft(expires - now)}" + if (isAccount) "" else " ・ 許可されると自動で進みます", 13)
+                Btn("やめる", Modifier.fillMaxWidth()) {
+                    run.run {
+                        runCatching { McsmApp.instance.session.api!!.auth("POST", "/logout") }
+                        nav.replace(Route.Login())
+                    }
+                }
             }
         }
     }

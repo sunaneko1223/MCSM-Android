@@ -85,10 +85,42 @@ object Logic {
             else k to (if (bds || kind == "bds") "Addon" else if (mods) "Mod" else label)
         }
 
-    fun listMeta(s: JsonObject): String {
-        val kind = listOf(s.o("kind").s("key"), s.o("info").s("version")).filter { it.isNotEmpty() }.joinToString(" ")
-        val port = (s["port"] as? JsonPrimitive)?.content?.takeIf { it != "null" && it != "0" } ?: "—"
+    private val KIND_NAMES = mapOf(
+        "vanilla" to "Vanilla", "craftbukkit" to "CraftBukkit", "spigot" to "Spigot", "paper" to "Paper", "purpur" to "Purpur",
+        "forge" to "Forge", "neoforge" to "NeoForge", "fabric" to "Fabric", "legacy_fabric" to "Legacy Fabric", "quilt" to "Quilt",
+        "velocity" to "Velocity", "bungeecord" to "BungeeCord", "mohist" to "Mohist", "arclight" to "Arclight",
+        "bds" to "Bedrock", "pocketmine" to "PocketMine-MP", "powernukkitx" to "PowerNukkitX", "waterdogpe" to "WaterdogPE",
+    )
+
+    /** サーバーの種類の表示名(create.js の CATALOG と同じ)。知らないキーはそのまま。 */
+    fun kindLabel(key: String): String = KIND_NAMES[key] ?: key
+
+    fun listSummary(servers: List<JsonObject>): String =
+        "${servers.size}台 ・ 稼働中 ${servers.count { it.s("state") == "RUNNING" }}台"
+
+    /** 種類・バージョン・ポート。 */
+    fun listMeta(s: JsonObject, label: (String) -> String = { it }): String {
+        val kind = listOf(s.o("kind").s("key").let { if (it.isEmpty()) "" else label(it) }, s.o("info").s("version"))
+            .filter { it.isNotEmpty() }.joinToString(" ")
+        val port = (s["port"] as? JsonPrimitive)?.content?.takeIf { it != "null" && it != "0" && it.isNotEmpty() } ?: "—"
         return (if (kind.isNotEmpty()) "$kind ・ " else "") + "ポート $port"
+    }
+
+    data class PwCheck(val pw: String, val pw2: String)
+
+    fun checkName(name: String): String =
+        if (Regex("^[A-Za-z0-9_]{3,16}$").matches(name)) "" else "英数字と _ で 3〜16 文字にしてください"
+
+    fun checkPassword(pw: String, pw2: String): PwCheck =
+        if (pw.length < 8) PwCheck("8 文字以上にしてください", "")
+        else PwCheck("", if (pw == pw2) "" else "同じパスワードを入れてください")
+
+    fun fmtCode(code: String): String = Regex("^(\\d{3})(\\d{3})$").replace(code, "$1 $2")
+
+    /** のこり時間 m:ss */
+    fun fmtLeft(sec: Double): String {
+        val s = maxOf(0, sec.toInt())
+        return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
     }
 
     fun listState(s: JsonObject): String {

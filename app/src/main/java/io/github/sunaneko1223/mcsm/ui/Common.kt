@@ -158,6 +158,7 @@ fun Field(
     number: Boolean = false,
     singleLine: Boolean = true,
     enabled: Boolean = true,
+    onDone: (() -> Unit)? = null,
 ) {
     OutlinedTextField(
         value, onChange, modifier.fillMaxWidth(),
@@ -171,7 +172,9 @@ fun Field(
                 number -> KeyboardType.Number
                 else -> KeyboardType.Text
             },
+            imeAction = if (onDone != null) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Default,
         ),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone?.invoke() }),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = C.accent, unfocusedBorderColor = C.border,
             focusedContainerColor = C.card, unfocusedContainerColor = C.card,

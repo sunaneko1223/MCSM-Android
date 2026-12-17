@@ -30,6 +30,7 @@ import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.bool
+import io.github.sunaneko1223.mcsm.data.dbl
 import io.github.sunaneko1223.mcsm.data.int
 import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.prim
@@ -47,7 +48,7 @@ sealed interface Route {
     data object AddPc : Route
     data class Login(val note: String = "") : Route
     data class Signup(val invite: String) : Route
-    data class Waiting(val code: String, val kind: String) : Route
+    data class Waiting(val code: String, val kind: String, val expires: Double = 0.0, val name: String = "") : Route
     data object Banned : Route
     data object Dash : Route
     data object List : Route
@@ -99,7 +100,7 @@ fun AppRoot(openServer: String?) {
         session.events.collect { e ->
             if (e.s("type") == "auth") { // 知らせが 401: 1 回だけ確かめ直し、続くならその PC のログインへ
                 if (authRetry.shouldRecheck(session.pc.value?.id)) checkAuth(nav, toast = toast)
-                else { authRetry.reset(); nav.replace(Route.Login("ログインし直してください")) }
+                else { authRetry.reset(); nav.replace(Route.Login(LOGIN_EXPIRED)) }
                 return@collect
             }
             if (e.s("type") in listOf("servers", "resync")) namesTick++
@@ -138,7 +139,7 @@ fun AppRoot(openServer: String?) {
                             Route.AddPc -> AddPcScreen()
                             is Route.Login -> LoginScreen(r.note)
                             is Route.Signup -> SignupScreen(r.invite)
-                            is Route.Waiting -> WaitingScreen(r.code, r.kind)
+                            is Route.Waiting -> WaitingScreen(r.code, r.kind, r.expires, r.name)
                             Route.Banned -> BannedScreen()
                             Route.Dash -> names?.let { n -> LaunchedEffect(Unit) { nav.openDash(n) } } // 名前を読むまで待つ
                             Route.List -> ServerListScreen()
@@ -189,7 +190,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
                 session.restartEvents()
                 enter()
             }
-            "pending" -> nav.replace(Route.Waiting(st.s("code"), st.s("kind")))
+            "pending" -> nav.replace(Route.Waiting(st.s("code"), st.s("kind"), st.dbl("expires") ?: 0.0))
             else -> nav.replace(Route.Login())
         }
     } catch (e: ApiException) {
