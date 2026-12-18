@@ -70,7 +70,7 @@ fun PortsSection(s: JsonObject, adm: Boolean, ui: SaveUi) {
     val upnp = x.bool("upnp"); val running = x.bool("running")
     val fam = x.strs("families").ifEmpty { listOf("v4", "v6") }
     val r = x.o("router"); val ext = x.o("external"); val pub = x.o("public")
-    if (!r.bool("checked") && !asked && adm) { asked = true; post("/router") } // 初めて開いたときに 1 回だけ調べる
+    LaunchedEffect(name, r.bool("checked")) { if (!r.bool("checked") && !asked && adm) { asked = true; post("/router") } } // 初めて開いたときに 1 回だけ調べる
 
     Card {
         SetRow("自動開放", "サーバーの状態によってポートも自動で切り替えます(起動中だけ開けて、止めたら閉じる)。") { Toggle(upnp, enabled = can) { post("", jsonOf("upnp" to it)) } }
@@ -116,7 +116,11 @@ fun PortsSection(s: JsonObject, adm: Boolean, ui: SaveUi) {
         Muted("外部の確認サービスに、外からつないでもらって確かめます。" + (at?.let { "(前回: ${io.github.sunaneko1223.mcsm.ui.logic.Logic.fmtStamp(it)})" } ?: ""))
         Btn(if (testing) "確認しています…" else "接続テスト", kind = Kind.PRIMARY, enabled = can && running && !testing) {
             testing = true
-            post("/check") { d = it; testing = false }
+            scope.go(toast) { // 結果のあとは全体を読み直す(Web版と同じ)。失敗しても押せる状態に戻す
+                try { api().post(sp(name) + "/ports/check", jsonOf()); load() }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { toast(errText(e)); load() }
+                finally { testing = false }
+            }
         }
         if (!running) Muted("サーバーを起動してから使えます(動いているサーバーにつないで確かめます)")
         val fails = mutableListOf<String>()

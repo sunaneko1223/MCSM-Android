@@ -43,6 +43,7 @@ import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.data.str
 import io.github.sunaneko1223.mcsm.ui.logic.SettingsLogic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -69,6 +70,7 @@ private class LaunchForm(la: JsonObject) {
     var auto by mutableStateOf(la["auto_restart"]?.prim()?.content != "false")
     var warn by mutableStateOf<String?>(null)
     var focused by mutableStateOf(false)
+    var flush: (() -> Unit)? = null // 書きかけを今すぐ保存する(節を切り替えるとき)
 
     fun edited(): Map<String, Any?> = mapOf(
         "xms_mb" to SettingsLogic.clampMem(xms, 128), "xmx_mb" to SettingsLogic.clampMem(xmx, 512), "java_path" to java,
@@ -120,13 +122,13 @@ fun SettingsTab(s: JsonObject) {
         val secs = SECS.filter { !(it.first == "game" && x.o("kind").bool("proxy")) && !(it.first == "launch" && form == null) }
         val cur = secs.firstOrNull { it.first == sec }?.first ?: secs[0].first
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            secs.forEach { (k, l) -> Chip(l, k == cur) { sec = k; lastSec = k } }
+            secs.forEach { (k, l) -> Chip(l, k == cur) { if (cur == "launch" && k != "launch") form?.flush?.invoke(); sec = k; lastSec = k } }
         }
         if (x.bool("running")) Card { Muted("サーバーが動いています。ゲーム設定は保存できますが、反映は次の再起動からです。", size = 13) }
         when (cur) {
             "game" -> GameSection(s, snaps["game"] ?: x, edits, adm && online, ui) { reload(true) }
             "info" -> InfoSection(name, snaps["info"] ?: x, adm && online) { busy["info"] = it }
-            "launch" -> form?.let { LaunchSection(s, x, snaps["launch"] ?: x, it, adm && online, ui) { reload(true) } }
+            "launch" -> form?.let { LaunchSection(s, x, snaps["launch"] ?: x, it, adm && online, ui, scope) { reload(true) } }
             "ports" -> PortsSection(s, adm, ui)
         }
     }
@@ -149,6 +151,10 @@ private fun GameSection(s: JsonObject, d: JsonObject, edits: MutableMap<String, 
         if (d.s("schema") == "pnx") return
     }
     var q by remember(d) { mutableStateOf("") }
+    var servers by remember(name) { mutableStateOf<List<JsonObject>>(emptyList()) }
+    LaunchedEffect(name) { // ほかのサーバーと同じポートか確かめるため
+        servers = try { api().get("/servers").arr().map { it.obj() } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+    }
     val items = d.a("items").map { it.obj() }
     // 管理者でなければ PC は「その他」を送ってこない
     val extra = d.a("extra").map { it.obj() }.sortedBy { it.s("key") }
@@ -181,6 +187,9 @@ private fun GameSection(s: JsonObject, d: JsonObject, edits: MutableMap<String, 
                     if (bad) Muted("今の値は範囲外です(${i.int("min")}〜${i.int("max")})", color = C.warn)
                 }
             }
+            if (key == "server-port") SettingsLogic.portClash(name, v, servers)?.let { Muted(it, color = C.warn) }
+            val def = i["default"]?.prim()?.content
+            if (can && on && !isExtra && def != null && v != def) SmallBtn("初期値に戻す(初期値: ${SettingsLogic.defText(i)})") { set(key, def) }
             Divider()
         }
     }
@@ -298,15 +307,16 @@ private fun squarePng(ctx: android.content.Context, uri: Uri): String? {
 // ================= 起動 =================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LaunchSection(s: JsonObject, d: JsonObject, snap: JsonObject, f: LaunchForm, can: Boolean, ui: SaveUi, reload: () -> Unit) {
+private fun LaunchSection(s: JsonObject, d: JsonObject, snap: JsonObject, f: LaunchForm, can: Boolean, ui: SaveUi, scope: CoroutineScope, reload: () -> Unit) {
     val name = s.s("name")
     val rt = d.o("kind").s("runtime").ifEmpty { "java" }
     val dis = d.bool("running") || !can
-    val scope = rememberCoroutineScope()
+    // scope は SettingsTab のもの: 節を切り替えて、この節が消えても保存を最後まで続ける
     val toast = LocalToast.current
     var found by remember(snap) { mutableStateOf<JsonObject?>(null) }
     var dl by remember { mutableStateOf<Int?>(null) }
     var auto by remember(name) { mutableStateOf(false) }
+    var presets by remember { mutableStateOf(false) }
 
     // 入力を確かめて、変えたものだけ送る(打っている途中では呼ばない)
     fun save() {
@@ -316,14 +326,13 @@ private fun LaunchSection(s: JsonObject, d: JsonObject, snap: JsonObject, f: Lau
         val edited = f.edited()
         f.saving = true
         scope.go(toast) {
-            try {
-                when (saveEdit(sp(name) + "/launch", f.saved, edited, false, ui)) {
-                    SaveResult.Saved -> { f.saved = f.saved + edited; toast("起動設定を保存しました") }
-                    SaveResult.Theirs -> reload()
-                    else -> {}
+            val r = try {
+                saveEdit(sp(name) + "/launch", f.saved, edited, false, ui).also {
+                    if (it == SaveResult.Saved) { f.saved = f.saved + edited; toast("起動設定を保存しました") }
+                    if (it == SaveResult.Theirs) reload()
                 }
             } finally { f.saving = false }
-            if (f.changed && f.warn == null) save() // 保存の間に変えた分
+            if (SettingsLogic.resave(r, f.changed)) save() // 保存の間に変えた分
         }
     }
     fun listJava() = scope.go(toast) {
@@ -335,6 +344,7 @@ private fun LaunchSection(s: JsonObject, d: JsonObject, snap: JsonObject, f: Lau
         if (rt == "java") try { found = api().get("/java/installs").obj() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         if (d.o("kind").s("key") == "bds") try { auto = api().get(sp(name) + "/bds-update").obj().bool("auto") } catch (e: CancellationException) { throw e } catch (_: Exception) {}
     }
+    f.flush = { if (f.changed) save() }
     val blur = Modifier.onFocusChanged { if (!it.isFocused && f.changed) save() } // 欄を離れたとき(打っている途中では保存しない)
     Card(Modifier.onFocusChanged { f.focused = it.hasFocus }) {
         Muted(f.warn ?: if (d.bool("running")) RUN_NOTE else IDLE_NOTE, color = if (f.warn != null) C.warn else C.muted)
@@ -363,6 +373,27 @@ private fun LaunchSection(s: JsonObject, d: JsonObject, snap: JsonObject, f: Lau
             Divider()
             Field(f.args, { f.args = it }, "JVM引数", blur, enabled = !dis, onDone = ::save) // 打っている途中では保存しない
             Muted("Web版で設定できるのは -XX: などのチューニングだけです。空のままでOK")
+            if (!dis) {
+                Btn(if (presets) "プリセット ▴" else "プリセット ▾") { presets = !presets }
+                if (presets) { // 開いたときの引数とメモリに合わせて作る
+                    val cur = SettingsLogic.jvmArgs(f.args)
+                    val info = s.o("info")
+                    Muted("置き換える")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingsLogic.jvmPresets(info.s("type"), info.s("version"), info.int("java_major"), f.xmx.toIntOrNull() ?: 0).forEach { p ->
+                            SmallBtn((if (p.args == cur.joinToString(" ")) "✓ " else "") + p.title + if (p.rec) "(おすすめ)" else "") {
+                                presets = false; f.args = SettingsLogic.pickPreset(p.args, cur); save()
+                            }
+                        }
+                    }
+                    Muted("今の引数に足す")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingsLogic.JVM_ADDONS.forEach { (t, a) ->
+                            SmallBtn((if (a in cur) "✓ " else "") + t, enabled = a !in cur) { presets = false; f.args = SettingsLogic.addArg(a, cur); save() }
+                        }
+                    }
+                }
+            }
         }
         Divider()
         Text("優先度", color = C.text, fontWeight = FontWeight.Bold)
