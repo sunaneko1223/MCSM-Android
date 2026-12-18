@@ -266,6 +266,7 @@ fun ConfirmStep(w: Wiz) {
 
 // ---------- 作成 ----------
 fun create(w: Wiz) {
+    if (w.creating) return
     val t = w.type; val rt = w.rt
     w.err = ""
     val mem = w.mem.toIntOrNull() ?: 2048
@@ -276,6 +277,7 @@ fun create(w: Wiz) {
         "jvm_args" to if (w.adv && rt == "java") SettingsLogic.jvmArgs(w.jvm) else emptyList<String>(),
         "prepare" to if (t == "arclight") w.loader else w.prepare,
     )
+    w.creating = true
     w.scope.launch {
         try {
             w.job = api().post("/servers/create", body).obj().o("job")
@@ -283,6 +285,6 @@ fun create(w: Wiz) {
             // PC の言葉を出して、直す段へ戻す(名前が重なったら名前の段)
             (e as? ApiException)?.let { CreateLogic.fixStep(it.code) }?.let { w.step = it }
             w.err = e.message ?: "作れませんでした"
-        }
+        } finally { w.creating = false }
     }
 }

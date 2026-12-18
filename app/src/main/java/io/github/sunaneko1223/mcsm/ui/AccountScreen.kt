@@ -30,6 +30,7 @@ import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.ui.logic.AccountLogic
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 private val ROLE_NAMES = mapOf("admin" to "管理者", "operator" to "オペレーター", "viewer" to "見るだけ")
@@ -58,7 +59,7 @@ fun AccountScreen() {
             Btn("ログアウト", Modifier.fillMaxWidth(), Kind.DANGER) {
                 confirm = Confirm("ログアウト", "この端末からログアウトします。もう一度ログインするときは、PC での許可はいりません。", "ログアウト", true) {
                     run.run {
-                        runCatching { session.api!!.auth("POST", "/logout") }
+                        try { session.api?.auth("POST", "/logout") } catch (e: CancellationException) { throw e } catch (_: Exception) { } // 落ちてもこの端末からは抜ける
                         session.stopEvents()
                         nav.replace(Route.Login())
                     }
@@ -151,7 +152,9 @@ fun DiscordLinkCard(role: String) {
         if (l == null) { Muted("読み込んでいます…"); return@Card }
         if (!enabled) Muted("PC の MCSM で Discord 連携がオフになっています。つないでおくと、オンにしたときから使えます。", color = C.warn)
         if (l.isEmpty()) {
-            Muted("Discord で /mcsm link を実行して、出てきたコードを入れてください(10分間使えます)。つなぐと /mcsm コマンドを${role}として使えます。", size = 13)
+            Muted("つなぐと、Discord の /mcsm コマンドをこのアカウントの役割(${role})で使えます。", size = 13)
+            Muted("1. Discord で /mcsm link を実行する", size = 13)
+            Muted("2. 出てきたコード(10分間使えます)を下に入れて「つなぐ」", size = 13)
             Field(code, { code = it.uppercase(); err = "" }, "つなぐコード(例: 7K2-Q9M)")
             if (err.isNotEmpty()) Muted(err, color = C.danger)
             Btn("つなぐ", Modifier.fillMaxWidth(), kind = Kind.PRIMARY, enabled = code.isNotBlank()) {
@@ -175,16 +178,17 @@ fun DiscordLinkCard(role: String) {
                     }
                     Column(Modifier.weight(1f)) {
                         Text(x.s("discord_name"), color = C.text, fontWeight = FontWeight.Bold)
-                        Muted("Discord とつないでいます", color = C.accent)
+                        val at = x.dbl("at")?.takeIf { it > 0 }?.let { " ・ " + java.text.SimpleDateFormat("yyyy/M/d", java.util.Locale.JAPAN).format(java.util.Date((it * 1000).toLong())) + " につないだ" } ?: ""
+                        Muted("Discord$at", size = 12)
                     }
                     SmallBtn("外す", danger = true) {
-                        confirm = Confirm("Discord を外す", "「${x.s("discord_name")}」とのつながりを外します。", "外す", true) {
+                        confirm = Confirm("Discord", "Discord の「${x.s("discord_name")}」とのつながりを外します。", "外す", true) {
                             run.run("外しました") { take(api().me("DELETE", "/discord/" + io.github.sunaneko1223.mcsm.data.enc(x.s("discord_id")))) }
                         }
                     }
                 }
             }
-            Muted("別の Discord につなぎ直すときは、外してからもう一度 /mcsm link。", size = 11)
+            Muted("別の Discord アカウントにつなぎ直すときは、外してからもう一度 /mcsm link。", size = 11)
         }
     }
 }

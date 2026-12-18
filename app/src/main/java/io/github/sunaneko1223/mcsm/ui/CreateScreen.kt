@@ -81,6 +81,7 @@ class Wiz(val scope: CoroutineScope) {
     var autoTried = false
     var job by mutableStateOf<JsonObject?>(null)
     var err by mutableStateOf("")
+    var creating by mutableStateOf(false) // 二度押しで POST が 2 回飛ばないように
     var defaults by mutableStateOf<JsonObject?>(null)
 
     val adv get() = mode == "advanced"
@@ -132,7 +133,7 @@ fun CreateScreen() {
     }
 }
 
-private fun canCreate(w: Wiz) = (CreateLogic.agreement(w.type) == null || w.agree) && (w.rt != "java" || (w.java != null && w.javaJob == null))
+private fun canCreate(w: Wiz) = !w.creating && (CreateLogic.agreement(w.type) == null || w.agree) && (w.rt != "java" || (w.java != null && w.javaJob == null))
 
 private fun next(w: Wiz) {
     w.err = ""

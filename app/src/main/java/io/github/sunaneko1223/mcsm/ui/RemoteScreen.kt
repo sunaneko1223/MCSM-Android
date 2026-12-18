@@ -37,6 +37,7 @@ import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.ui.logic.AccountLogic
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -76,15 +77,22 @@ fun RolePicker(p: Pick, names: List<String>) {
 fun RemoteScreen() {
     val pc by McsmApp.instance.session.pc.collectAsState()
     val me = pc?.let { Logic.Me(it.account, it.role, it.owner, emptyList()) }
-    val (d, reload) = rememberLoad("remote") { if (Logic.can(me, "owner")) api().get("/web/overview").obj() else null }
+    val isOwner = Logic.can(me, "owner")
+    // pc が届いてオーナーとわかったら読み直す
+    val (d, reload) = rememberLoad("remote" to isOwner) { if (isOwner) api().get("/web/overview").obj() else null }
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(Unit) { runCatching { names = api().get("/servers").arr().map { it.obj().s("name") } } }
+    val toast = LocalToast.current
+    LaunchedEffect(Unit) {
+        try { names = api().get("/servers").arr().map { it.obj().s("name") } }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message ?: "読み込めませんでした") }
+    }
     // 新しい許可待ちが来たら読み直す(選びかけは id で使い回すので消えない)
     OnEvent { e -> if (e.s("type") == "web_pending" || e.s("type") == "resync") reload() }
     Column(Modifier.fillMaxSize()) {
         Header("API & Remote")
         TabScroll {
-            if (!Logic.can(me, "owner")) { Card { Muted("オーナーだけが使えます。", size = 13) }; return@TabScroll }
+            if (pc == null) { Loading(); return@TabScroll }
+            if (!isOwner) { Card { Muted("オーナーだけが使えます。", size = 13) }; return@TabScroll }
             if (d == null) { Loading(); return@TabScroll }
             val pending = d.a("pending").map { it.obj() }
             val accounts = d.a("accounts").map { it.obj() }.sortedByDescending { it.bool("owner") }

@@ -99,7 +99,7 @@ fun AccountsCard(accounts: List<JsonObject>, names: List<String>, reload: () -> 
         )
     }
     reset?.let { a -> ResetPasswordDialog(a, { reset = null }) }
-    ban?.let { a -> BanDialog(a, { ban = null }, reload) }
+    ban?.let { a -> BanDialog(a, run, { ban = null }, reload) }
 }
 
 private fun kotlinx.serialization.json.JsonElement?.arrStrs() = (this as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.prim()?.content }
@@ -136,8 +136,8 @@ private fun ResetPasswordDialog(a: JsonObject, close: () -> Unit) {
 }
 
 @Composable
-private fun BanDialog(a: JsonObject, close: () -> Unit, reload: () -> Unit) {
-    val run = rememberRunner()
+// run は AccountsCard のもの: ダイアログが閉じても POST が切れないように
+private fun BanDialog(a: JsonObject, run: Runner, close: () -> Unit, reload: () -> Unit) {
     val ips = Logic.internetIps(a.a("device_list").map { it.obj().s("ip") })
     var withIp by remember { mutableStateOf(false) }
     AlertDialog(
