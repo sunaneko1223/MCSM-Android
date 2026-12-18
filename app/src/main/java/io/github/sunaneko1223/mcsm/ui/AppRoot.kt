@@ -58,8 +58,6 @@ sealed interface Route {
     data object Remote : Route
     data object AppSettings : Route
     // 設定の中の画面(あとで AppSettings に畳む)
-    data object Notify : Route
-    data object Java : Route
 }
 
 /** 戻る操作もできる、小さな行き先の管理。 */
@@ -150,8 +148,6 @@ fun AppRoot(openServer: String?) {
                             Route.Account -> AccountScreen()
                             Route.Remote -> RemoteScreen()
                             Route.AppSettings -> AppSettingsScreen()
-                            Route.Notify -> NotifyScreen()
-                            Route.Java -> JavaScreen()
                         }
                     }
                 }

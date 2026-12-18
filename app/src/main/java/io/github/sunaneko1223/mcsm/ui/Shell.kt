@@ -81,7 +81,7 @@ fun OnEvent(handler: (JsonObject) -> Unit) {
 /** 下のメニューを出す画面。 */
 private fun hasMenu(r: Route) = r is Route.Dash || r is Route.List || r is Route.Server || r is Route.Account || r is Route.Remote || r is Route.AppSettings
 
-fun Route.inShell() = hasMenu(this) || this is Route.Create || this is Route.Notify || this is Route.Java
+fun Route.inShell() = hasMenu(this) || this is Route.Create
 
 /** 「ダッシュボード」: 最後に開いたサーバー、なければ最初のサーバー、0 台なら一覧。 */
 fun Nav.openDash(names: Set<String>) {

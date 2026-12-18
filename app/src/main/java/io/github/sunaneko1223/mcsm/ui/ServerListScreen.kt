@@ -94,31 +94,6 @@ fun Header(title: String, sub: String = "", back: (() -> Unit)? = null, right: @
     }
 }
 
-/** 状態が変わったら一覧を読み直す。 */
-@Composable
-fun rememberServers(): Pair<List<JsonObject>?, () -> Unit> {
-    val session = McsmApp.instance.session
-    var list by remember { mutableStateOf<List<JsonObject>?>(null) }
-    var tick by remember { mutableStateOf(0) }
-    val toast = LocalToast.current
-    LaunchedEffect(tick) {
-        try {
-            list = session.api!!.get("/servers").arr().map { it.obj() }
-        } catch (e: Exception) {
-            if (list == null) list = emptyList()
-            toast(e.message ?: "読み込めませんでした")
-        }
-    }
-    LaunchedEffect(Unit) {
-        session.events.collect { e ->
-            when (e.s("type")) {
-                "state", "players", "servers" -> { delay(300); tick++ }
-            }
-        }
-    }
-    return list to { tick++ }
-}
-
 /** 名前の順に並べた一覧(Web版は localeCompare)。 */
 private fun sortedByName(l: List<JsonObject>) = l.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.s("name") })
 
