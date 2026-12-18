@@ -1,5 +1,9 @@
 package io.github.sunaneko1223.mcsm.data
 
+import android.os.Build
+import android.provider.Settings
+import io.github.sunaneko1223.mcsm.BuildConfig
+import io.github.sunaneko1223.mcsm.McsmApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,7 +31,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, val code: String, message: String) : Exception(message)
+class ApiException(val status: Int, val code: String, message: String, val body: JsonObject? = null) : Exception(message)
 
 val JsonCodec = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -44,12 +48,17 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             .build()
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         const val COOKIE = "mcsm_dev"
+        const val DEVICE_HEADER = "X-MCSM-Device"
+        private val USER_AGENT = "MCSM-Android/${BuildConfig.VERSION_NAME} (${DeviceId.safeModel(Build.MODEL)})"
+        private val androidId: String by lazy {
+            Settings.Secure.getString(McsmApp.instance.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        }
     }
 
     val current: Pc get() = pc
 
     private fun builder(base: String, path: String): Request.Builder {
-        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-MCSM", "1").header("User-Agent", "MCSM-Android")
+        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-MCSM", "1").header("User-Agent", USER_AGENT)
         if (pc.token.isNotEmpty()) b.header("Cookie", "$COOKIE=${pc.token}")
         return b
     }
@@ -96,7 +105,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             val el = if (text.isBlank()) JsonNull else runCatching { JsonCodec.parseToJsonElement(text) }.getOrElse { JsonNull }
             if (!it.isSuccessful) {
                 val o = el as? JsonObject
-                throw ApiException(it.code, o?.str("error") ?: "", o?.str("message") ?: "エラーが起きました(HTTP ${it.code})")
+                throw ApiException(it.code, o?.str("error") ?: "", o?.str("message") ?: "エラーが起きました(HTTP ${it.code})", o)
             }
             return el
         }
@@ -106,7 +115,21 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
 
     // ---- ログイン ----
     suspend fun auth(method: String, path: String, b: JsonElement? = null): JsonElement =
-        send("/web/api/auth$path") { if (method == "GET") it.get() else it.method(method, body(b)) }
+        send("/web/api/auth$path") { withDevice(if (method == "GET") it.get() else it.method(method, body(b)), path) }
+
+    /** 招待の確認・アカウント作成・ログインにだけ、この PC 用の端末の印を付ける(PC の BAN に使う)。 */
+    private fun withDevice(r: Request.Builder, path: String): Request.Builder {
+        val id = DeviceId.forPc(androidId, pc.pcId)
+        if (id.isNotEmpty() && (path == "/login" || path == "/signup" || path.startsWith("/invite/"))) r.header(DEVICE_HEADER, id)
+        return r
+    }
+
+    /** 招待の確認で受け取った PC の印を覚える。 */
+    fun rememberPcId(id: String) {
+        if (!DeviceId.validPcId(id) || id == pc.pcId) return
+        pc = pc.copy(pcId = id)
+        onPcChanged(pc)
+    }
 
     // ---- PC の操作(Web版と同じ道。権限は PC が決める)----
     suspend fun get(path: String): JsonElement = send("/web/api/v1$path") { it.get() }
@@ -114,9 +137,9 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
     suspend fun put(path: String, b: JsonElement? = null): JsonElement = send("/web/api/v1$path") { it.put(body(b)) }
     suspend fun delete(path: String): JsonElement = send("/web/api/v1$path") { it.delete() }
 
-    suspend fun upload(server: String, kind: String, filename: String, size: Long, open: () -> InputStream, extra: String = ""): JsonElement {
+    suspend fun upload(server: String, kind: String, filename: String, size: Long, open: () -> InputStream, extra: String = "", onProgress: (Long, Long) -> Unit = { _, _ -> }): JsonElement {
         val q = "/web/api/upload/${enc(server)}/$kind?filename=${enc(filename)}$extra"
-        val rb = streamBody(size, open, currentCoroutineContext()[Job]) { _, _ -> }
+        val rb = streamBody(size, open, currentCoroutineContext()[Job], onProgress)
         return send(q) { it.post(rb) }
     }
 
@@ -172,6 +195,7 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
                 val buf = ByteArray(256 * 1024)
                 var done = 0L
                 while (true) {
+                    ensureActive() // 「やめる」で止められるように
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
@@ -188,6 +212,11 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
         val ws = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         val req = builder(ws, "/web/api/events").build()
         val sock = http.newWebSocket(req, object : WebSocketListener() {
+            // PC は最初に何も送らないので、開いたことを印で知らせる(Web版の ws.onopen)
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                trySend(OPEN_EVENT)
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching { JsonCodec.parseToJsonElement(text).jsonObject }.getOrNull()?.let { trySend(it) }
             }
@@ -197,11 +226,14 @@ class Api(private var pc: Pc, private val onPcChanged: (Pc) -> Unit) {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                close(t)
+                close(if (response?.code == 401) ApiException(401, "auth", "ログインし直してください") else t)
             }
         })
         awaitClose { sock.close(1000, null) }
     }
 }
+
+/** events() が、つながった瞬間に流す印。画面には渡さない。 */
+val OPEN_EVENT: JsonObject = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("open")) }
 
 fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")

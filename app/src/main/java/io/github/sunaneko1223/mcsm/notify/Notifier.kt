@@ -18,6 +18,8 @@ import io.github.sunaneko1223.mcsm.MainActivity
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.R
 import io.github.sunaneko1223.mcsm.data.NotifyMode
+import io.github.sunaneko1223.mcsm.data.Pc
+import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.o
 import io.github.sunaneko1223.mcsm.data.prim
@@ -27,6 +29,7 @@ import java.util.concurrent.TimeUnit
 
 object Notifier {
     const val EXTRA_SERVER = "server"
+    const val EXTRA_PC = "pc"
     const val CH_SERVER = "server"
     const val CH_PLAYERS = "players"
     const val CH_ADMIN = "admin"
@@ -49,8 +52,8 @@ object Notifier {
     /** 設定どおりに、常駐(すぐ届く)・15分ごと・オフを切り替える。 */
     fun applyMode(c: Context) {
         val app = McsmApp.instance
-        val pc = app.store.current
-        val mode = if (pc == null || pc.token.isEmpty()) NotifyMode.OFF else app.store.notify.modeEnum
+        val any = Logic.notifyTargets(app.store.pcs).any { it.token.isNotEmpty() }
+        val mode = if (!any) NotifyMode.OFF else app.store.notify.modeEnum
         val wm = WorkManager.getInstance(c)
         if (mode == NotifyMode.POLL) {
             wm.enqueueUniquePeriodicWork("poll", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<PollWorker>(15, TimeUnit.MINUTES).build())
@@ -65,21 +68,29 @@ object Notifier {
         }
     }
 
-    fun openIntent(c: Context, server: String?): PendingIntent {
+    fun openIntent(c: Context, server: String?, pcId: String? = null): PendingIntent {
         val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (server != null) i.putExtra(EXTRA_SERVER, server)
-        return PendingIntent.getActivity(c, server?.hashCode() ?: 0, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if (pcId != null) i.putExtra(EXTRA_PC, pcId)
+        return PendingIntent.getActivity(c, ((pcId ?: "") + "/" + (server ?: "")).hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    fun post(c: Context, channel: String, title: String, text: String, server: String? = null) {
+    /** 登録した PC が 2 台以上のときだけ、見出しの頭に PC の名前を付ける。 */
+    private fun titleFor(pcId: String?, title: String): String {
+        val pcs = McsmApp.instance.store.pcs
+        val name = pcs.firstOrNull { it.id == pcId }?.name
+        return if (pcs.size > 1 && name != null) "「$name」$title" else title
+    }
+
+    fun post(c: Context, channel: String, title: String, text: String, server: String? = null, pcId: String? = null) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val n = NotificationCompat.Builder(c, channel)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(title)
+            .setContentTitle(titleFor(pcId, title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setContentIntent(openIntent(c, server))
+            .setContentIntent(openIntent(c, server, pcId))
             .build()
         NotificationManagerCompat.from(c).notify(nextId++, n)
     }
@@ -87,42 +98,44 @@ object Notifier {
     // ---- お知らせ → 通知(常駐で受けたもの)----
     private val online = mutableMapOf<String, Set<String>>()
 
-    fun handle(c: Context, e: JsonObject) {
+    fun handle(c: Context, pc: Pc, e: JsonObject) {
+        val pcId = pc.id
         val st = McsmApp.instance.store.notify
         val server = e.s("server")
         when (e.s("type")) {
-            "state" -> if (st.serverState) stateChanged(c, server, e.s("old"), e.s("new"))
+            "state" -> if (st.serverState) stateChanged(c, server, e.s("old"), e.s("new"), pcId)
             "players" -> {
                 val now = e["online"].arr().mapNotNull { it.prim()?.content }.toSet()
-                val before = online[server]
-                online[server] = now
-                if (before != null && st.players) playersChanged(c, server, before, now)
+                val key = "$pcId/$server"
+                val before = online[key]
+                online[key] = now
+                if (before != null && st.players) playersChanged(c, server, before, now, pcId)
             }
-            "web_pending" -> if (st.admin) {
+            "web_pending" -> if (st.admin && Logic.pendingNotifyAllowed(pc)) {
                 val p = e.o("pending")
                 val what = if (p.s("kind") == "account") "新しいアカウント" else "新しい端末"
-                post(c, CH_ADMIN, "$what: ${p.s("name")}", "確認コード ${p.s("code").chunked(3).joinToString(" ")} ・ ${p.s("label")}。PC の MCSM か、アプリの「API & Remote」で許可できます。")
+                post(c, CH_ADMIN, "$what: ${p.s("name")}", "確認コード ${p.s("code").chunked(3).joinToString(" ")} ・ ${p.s("label")}。PC の MCSM か、アプリの「API & Remote」で許可できます。", pcId = pcId)
             }
             "update" -> if (st.serverState) when (e.s("state")) {
-                "available" -> post(c, CH_SERVER, "「$server」: 新しいバージョンがあります", "${e.s("latest")}(今は ${e.s("current")})。アプリのダッシュボードからアップデートできます。", server)
-                "done" -> post(c, CH_SERVER, "「$server」を ${e.s("latest")} にアップデートしました", e.s("message").ifEmpty { "参加できます。" }, server)
-                "failed" -> post(c, CH_SERVER, "「$server」をアップデートできませんでした", e.s("message"), server)
+                "available" -> post(c, CH_SERVER, "「$server」: 新しいバージョンがあります", "${e.s("latest")}(今は ${e.s("current")})。アプリのダッシュボードからアップデートできます。", server, pcId)
+                "done" -> post(c, CH_SERVER, "「$server」を ${e.s("latest")} にアップデートしました", e.s("message").ifEmpty { "参加できます。" }, server, pcId)
+                "failed" -> post(c, CH_SERVER, "「$server」をアップデートできませんでした", e.s("message"), server, pcId)
             }
-            "ai_confirm" -> if (st.admin) post(c, CH_ADMIN, "AIの操作の確認(${e.s("client").ifEmpty { "AI" }})", "${e.s("title")}\n${e.s("text")}\nPC の MCSM で はい/いいえ を選んでください。")
+            "ai_confirm" -> if (st.admin && Logic.pendingNotifyAllowed(pc)) post(c, CH_ADMIN, "AIの操作の確認(${e.s("client").ifEmpty { "AI" }})", "${e.s("title")}\n${e.s("text")}\nPC の MCSM で はい/いいえ を選んでください。", pcId = pcId)
         }
     }
 
-    fun stateChanged(c: Context, server: String, old: String, new: String) {
+    fun stateChanged(c: Context, server: String, old: String, new: String, pcId: String? = null) {
         when {
-            new == "CRASHED" -> post(c, CH_SERVER, "「$server」が落ちました", "サーバーが止まりました(クラッシュ)。開くとログを見られます。", server)
-            new == "RUNNING" && old != "RUNNING" -> post(c, CH_SERVER, "「$server」が起動しました", "参加できます。", server)
+            new == "CRASHED" -> post(c, CH_SERVER, "「$server」が落ちました", "サーバーが止まりました(クラッシュ)。開くとログを見られます。", server, pcId)
+            new == "RUNNING" && old != "RUNNING" -> post(c, CH_SERVER, "「$server」が起動しました", "参加できます。", server, pcId)
         }
     }
 
-    fun playersChanged(c: Context, server: String, before: Set<String>, now: Set<String>) {
+    fun playersChanged(c: Context, server: String, before: Set<String>, now: Set<String>, pcId: String? = null) {
         val joined = now - before
         val left = before - now
-        if (joined.isNotEmpty()) post(c, CH_PLAYERS, "${joined.joinToString("、")} が入りました", "「$server」 ・ ${now.size}人", server)
-        if (left.isNotEmpty()) post(c, CH_PLAYERS, "${left.joinToString("、")} が出ました", "「$server」 ・ ${now.size}人", server)
+        if (joined.isNotEmpty()) post(c, CH_PLAYERS, "${joined.joinToString("、")} が入りました", "「$server」 ・ ${now.size}人", server, pcId)
+        if (left.isNotEmpty()) post(c, CH_PLAYERS, "${left.joinToString("、")} が出ました", "「$server」 ・ ${now.size}人", server, pcId)
     }
 }

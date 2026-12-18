@@ -6,6 +6,7 @@ import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.Pc
 import io.github.sunaneko1223.mcsm.data.Store
 import io.github.sunaneko1223.mcsm.notify.Notifier
+import io.github.sunaneko1223.mcsm.ui.logic.JobsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +42,8 @@ class Session(val store: Store) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _pc = MutableStateFlow(store.current)
     val pc: StateFlow<Pc?> = _pc
+    /** 作業の帯。送信はアプリと同じ寿命なので、画面(Activity)が作り直されても消えないようここに持つ。 */
+    val jobs = JobsState(store.current?.id)
     var api: Api? = store.current?.let { make(it) }
         private set
 
@@ -52,29 +55,48 @@ class Session(val store: Store) {
     private var paused = false
 
     private fun make(pc: Pc) = Api(pc) { changed ->
-        store.upsert(changed)
-        if (_pc.value?.id == changed.id) _pc.value = changed
+        val old = store.pcs.firstOrNull { it.id == changed.id }
+        val m = store.mergeFromApi(changed) ?: return@Api
+        if (_pc.value?.id == m.id) _pc.value = m
+        if (m.notify && m.token != old?.token) applyNotify() // ログインして鍵がそろったら通知を始める
+    }
+
+    /** 通知の受け方を PC の一覧に合わせ直す(PC の追加・削除・通知の切り替えのあとに呼ぶ)。 */
+    fun applyNotify() = Notifier.applyMode(McsmApp.instance)
+
+    /** PC ごとの通知のオン・オフ。 */
+    fun setNotify(id: String, on: Boolean) {
+        store.update(id) { it.copy(notify = on) }
+        if (_pc.value?.id == id) _pc.value = store.pcs.firstOrNull { it.id == id }
+        applyNotify()
     }
 
     fun select(pc: Pc) {
-        store.upsert(pc)
-        store.currentId = pc.id
-        _pc.value = pc
-        api = make(pc)
+        val isNew = store.pcs.none { it.id == pc.id }
+        val used = pc.copy(lastUsed = System.currentTimeMillis())
+        store.upsert(used)
+        store.currentId = used.id
+        store.lastPcId = used.id
+        jobs.switchPc(used.id) // 前の PC への送信をやめる(画面・通知のどこから替えても)
+        _pc.value = used
+        api = make(used)
         restartEvents()
+        if (isNew) applyNotify()
     }
 
     fun forget(id: String) {
         store.remove(id)
         val next = store.current
+        jobs.switchPc(next?.id)
         _pc.value = next
         api = next?.let { make(it) }
         restartEvents()
+        applyNotify()
     }
 
-    fun saveAccount(name: String, role: String) {
+    fun saveAccount(name: String, role: String, owner: Boolean) {
         val p = _pc.value ?: return
-        val n = p.copy(account = name, role = role)
+        val n = p.copy(account = name, role = role, owner = owner)
         store.upsert(n)
         _pc.value = n
     }
@@ -95,28 +117,36 @@ class Session(val store: Store) {
     fun restartEvents() {
         paused = false
         eventJob?.cancel()
+        connected.value = false // 前の PC の「つながっている」を引き継がない
         val a = api ?: return
         eventJob = scope.launch {
             var wait = 1000L
+            var down = false
             while (isActive) {
                 try {
                     a.events().collect {
                         connected.value = true
+                        if (down) { down = false; _events.emit(resyncEvent()) } // 切れていた間の変化を画面に読み直させる
                         wait = 1000L
-                        _events.emit(it)
+                        if (it !== io.github.sunaneko1223.mcsm.data.OPEN_EVENT) _events.emit(it)
                     }
                 } catch (e: ApiException) {
                     connected.value = false
-                    if (e.status == 401) return@launch
+                    if (e.status == 401) { _events.emit(authEvent()); return@launch } // AppRoot がログインの画面に回す
                 } catch (_: Exception) {
                     connected.value = false
                 }
                 connected.value = false
+                down = true
                 delay(wait)
                 wait = (wait * 2).coerceAtMost(30_000L)
             }
         }
     }
+
+    private fun authEvent() = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("auth")) }
+
+    private fun resyncEvent() = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }
 
     fun stopEvents() {
         eventJob?.cancel()
@@ -136,6 +166,6 @@ class Session(val store: Store) {
         if (!paused) return
         paused = false
         restartEvents()
-        scope.launch { _events.emit(kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("resync")) }) }
+        scope.launch { _events.emit(resyncEvent()) }
     }
 }
