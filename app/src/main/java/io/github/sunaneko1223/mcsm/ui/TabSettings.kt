@@ -295,7 +295,7 @@ private fun commitName(name: String, d: JsonObject, v0: String, set: (String) ->
 }
 
 /** 中央を正方形に切り抜いて 64×64 の PNG(base64)にする。読めなければ null。 */
-private fun squarePng(ctx: android.content.Context, uri: Uri): String? {
+fun squarePng(ctx: android.content.Context, uri: Uri): String? {
     val src = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
     val side = minOf(src.width, src.height)
     val sq = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)

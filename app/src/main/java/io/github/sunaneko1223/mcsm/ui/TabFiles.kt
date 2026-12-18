@@ -83,7 +83,7 @@ private const val MAX_FAILS = 10
 fun currentPcId(): String? = McsmApp.instance.session.pc.value?.id
 
 /** PC の仕事(取り込み・書き出し・導入など)が終わるまで 0.8 秒ごとに聞く。PC を替えたら { state: "left" }、見失ったら「状態が分かりません」。 */
-suspend fun watchJob(id: String, pc: String? = currentPcId()): JsonObject {
+suspend fun watchJob(id: String, pc: String? = currentPcId(), onProgress: (JsonObject) -> Unit = {}): JsonObject {
     var fails = 0
     while (true) {
         delay(WATCH_EVERY_MS)
@@ -98,6 +98,7 @@ suspend fun watchJob(id: String, pc: String? = currentPcId()): JsonObject {
         }
         if (j == null) return UNKNOWN
         if (j.s("state") != "running") return j
+        onProgress(j)
     }
 }
 
