@@ -46,7 +46,7 @@ fun AppSettingsScreen() {
     }
     Column(Modifier.fillMaxSize()) {
         Header("アプリ設定")
-        TabBody {
+        TabScroll {
             Card {
                 Title("アプリを閉じているときの受け方")
                 MODES.forEach { (m, t) ->
