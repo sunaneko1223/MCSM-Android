@@ -79,7 +79,7 @@ fun PcsScreen() {
     val pick = rememberPcPicker()
     Column(Modifier.fillMaxSize()) {
         Header("PC の一覧", back = if (nav.stack.size > 1) ({ nav.back() }) else null)
-        TabBody {
+        TabScroll {
             PcRows(onPick = { pick(it) {} }, onAdd = { nav.go(Route.AddPc) })
         }
     }
