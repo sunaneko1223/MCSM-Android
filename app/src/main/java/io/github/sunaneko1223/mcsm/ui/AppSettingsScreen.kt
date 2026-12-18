@@ -69,7 +69,6 @@ fun AppSettingsScreen() {
                     SmallBtn("PCを切り替え") { nav.go(Route.PcList) }
                 }
             }
-            DiscordLinkCard(ROLE_LABEL[p?.role] ?: "")
             Muted("アプリ")
             Card(padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) {
                 val n = McsmApp.instance.store.notify
@@ -182,74 +181,6 @@ fun JavaScreen() {
                 others.forEach { j -> Text("Java ${j.int("major") ?: "?"}", color = C.text); Muted(j.s("path"), maxLinesOne = true) }
             }
             Muted("Java のダウンロード・削除・自動更新の設定は PC の MCSM で行います。サーバーを作るときに足りない Java は、作成画面からダウンロードできます。")
-        }
-    }
-}
-
-
-/** 自分のアカウントと Discord をつなぐ(Discord の /mcsm link で出たコードを入れる)。 */
-@Composable
-fun DiscordLinkCard(role: String) {
-    val run = rememberRunner()
-    var links by remember { mutableStateOf<List<kotlinx.serialization.json.JsonObject>?>(null) }
-    var enabled by remember { mutableStateOf(true) }
-    var code by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf<Confirm?>(null) }
-    ConfirmDialog(confirm) { confirm = null }
-    fun take(d: kotlinx.serialization.json.JsonElement) {
-        val o = d.obj()
-        links = o.a("links").map { it.obj() }
-        if (o.containsKey("enabled")) enabled = o.bool("enabled")
-    }
-    androidx.compose.runtime.LaunchedEffect(Unit) { run.run { take(api().me("GET", "/discord")) } }
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Title("Discord とつなぐ", Modifier.weight(1f))
-            val l = links
-            if (l != null) {
-                if (l.isNotEmpty()) Pill("つないでいます", C.accent, androidx.compose.ui.graphics.Color(0xFF123A2C))
-                else Pill("つないでいません", C.muted, androidx.compose.ui.graphics.Color(0xFF2A2F3A))
-            }
-        }
-        val l = links
-        if (l == null) { Muted("読み込んでいます…"); return@Card }
-        if (!enabled) Muted("PC の MCSM で Discord 連携がオフになっています。つないでおくと、オンにしたときから使えます。", color = C.warn)
-        if (l.isEmpty()) {
-            Muted("Discord で /mcsm link を実行して、出てきたコードを入れてください(10分間使えます)。つなぐと /mcsm コマンドを${role}として使えます。", size = 13)
-            Field(code, { code = it.uppercase(); err = "" }, "つなぐコード(例: 7K2-Q9M)")
-            if (err.isNotEmpty()) Muted(err, color = C.danger)
-            Btn("つなぐ", Modifier.fillMaxWidth(), kind = Kind.PRIMARY, enabled = code.isNotBlank()) {
-                val c = code.trim()
-                fun send(sure: Boolean): Unit = run.run("つなぎました", onError = { e ->
-                    // PC は、つなぐ前に相手の Discord の名前を知らせてくる(人のコードを貼らされていないか確かめる)
-                    if (e is io.github.sunaneko1223.mcsm.data.ApiException && e.code == "confirm" && !sure) {
-                        confirm = Confirm("Discord とつなぐ", e.message ?: "", "つなぐ") { send(true) }
-                    } else err = e.message ?: "つなげませんでした"
-                }) {
-                    take(api().me("POST", "/discord", if (sure) jsonOf("code" to c, "confirm" to true) else jsonOf("code" to c)))
-                    code = ""
-                }
-                send(false)
-            }
-        } else {
-            l.forEach { x ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(40.dp).background(androidx.compose.ui.graphics.Color(0xFF5865F2), RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                        Text(x.s("discord_name").take(1).uppercase(), color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(x.s("discord_name"), color = C.text, fontWeight = FontWeight.Bold)
-                        Muted("Discord とつないでいます", color = C.accent)
-                    }
-                    SmallBtn("外す", danger = true) {
-                        confirm = Confirm("Discord を外す", "「${x.s("discord_name")}」とのつながりを外します。", "外す", true) {
-                            run.run("外しました") { take(api().me("DELETE", "/discord/" + io.github.sunaneko1223.mcsm.data.enc(x.s("discord_id")))) }
-                        }
-                    }
-                }
-            }
-            Muted("別の Discord につなぎ直すときは、外してからもう一度 /mcsm link。", size = 11)
         }
     }
 }

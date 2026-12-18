@@ -216,18 +216,3 @@ private fun BottomMenu(route: Route) {
         }
     }
 }
-
-/** 「アカウント」: 作り直すまでの仮の画面(今のアカウントだけ)。 */
-@Composable
-fun AccountScreen() {
-    val pc by McsmApp.instance.session.pc.collectAsState()
-    Column(Modifier.fillMaxSize()) {
-        Header("アカウント")
-        TabScroll {
-            Card {
-                Title(pc?.account?.ifEmpty { "-" } ?: "-")
-                Muted(mapOf("admin" to "管理者", "operator" to "オペレーター", "viewer" to "見るだけ")[pc?.role] ?: "")
-            }
-        }
-    }
-}

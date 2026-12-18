@@ -63,6 +63,8 @@ object Logic {
         return !(h == "::1" || h == "::" || Regex("^fe[89ab]").containsMatchIn(h) || Regex("^f[cd]").containsMatchIn(h))
     }
 
+    fun internetIps(ips: List<String>): List<String> = ips.filter { isInternetIp(it) }.distinct().sorted()
+
     /** アドレスのあとに 家の中 / 家の外 / Tailscale / この PC */
     fun whereText(ip: String): String {
         val v4 = Regex("""^(\d+)\.(\d+)\.\d+\.\d+$""").find(ip)
