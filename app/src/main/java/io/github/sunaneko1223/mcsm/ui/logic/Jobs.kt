@@ -10,12 +10,11 @@ import kotlinx.serialization.json.JsonObject
 /** state: running / done / failed / cancelled。local は、この端末から送っているもの。 */
 data class JobItem(val id: String, val label: String, val percent: Int?, val state: String, val local: Boolean)
 
-/** 作業の帯に出すもの。この端末の送信(local)と、PC の /jobs(remote)を 1 つにまとめる。 */
-class JobsState {
+/** 作業の帯に出すもの。この端末の送信(local)と、PC の /jobs(remote)を 1 つにまとめる。pc は今つないでいる PC。 */
+class JobsState(private var pc: String? = null) {
     private val _items = MutableStateFlow<List<JobItem>>(emptyList())
     val items: StateFlow<List<JobItem>> = _items
     private val cancels = HashMap<String, () -> Unit>()
-    private var pc: String? = null
 
     fun startLocal(id: String, label: String, cancel: () -> Unit) {
         synchronized(cancels) { cancels[id] = cancel }

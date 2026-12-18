@@ -249,6 +249,9 @@ object Logic {
     fun notifyKey(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>) =
         notifyTargets(pcs).filter { it.token.isNotEmpty() }.map { it.id }.sorted()
 
+    /** 常駐: 401 で止まった PC は、鍵が変わる(ログインし直す)までつなぎにいかない。stale は 401 のときの鍵。 */
+    fun waitForLogin(stale: String?, token: String) = stale != null && token == stale
+
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
     // ---- 保存と競合(Web版 tab_settings.js の saveEdit / showConflict)----

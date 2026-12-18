@@ -36,7 +36,6 @@ import io.github.sunaneko1223.mcsm.data.obj
 import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
 import io.github.sunaneko1223.mcsm.ui.logic.AuthRetry
-import io.github.sunaneko1223.mcsm.ui.logic.JobsState
 import io.github.sunaneko1223.mcsm.ui.logic.RenderGen
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.launch
@@ -78,7 +77,7 @@ fun AppRoot(openServer: String?) {
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val toast: (String) -> Unit = { m -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m) } }
-    val jobs = remember { JobsState() }
+    val jobs = session.jobs
     val sink = remember { EventSink() }
     val pc by session.pc.collectAsState()
 
@@ -108,8 +107,6 @@ fun AppRoot(openServer: String?) {
         }
     }
     val top = nav.top
-    // PC が替わったら、前の PC の作業を帯から消す(どの道から替わっても)
-    LaunchedEffect(pc?.id) { jobs.switchPc(pc?.id) }
     // null = まだ読んでいない
     var names by remember(pc?.id) { mutableStateOf<Set<String>?>(null) }
     val inShell = top.inShell()

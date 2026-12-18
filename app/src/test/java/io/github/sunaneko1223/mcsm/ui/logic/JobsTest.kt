@@ -66,4 +66,12 @@ class JobsTest {
         j.switchPc("pc1"); j.startLocal("u1", "送信", { cancelled = true }); j.switchPc("pc1")
         assertEquals(false, cancelled); assertEquals("running", j.items.value.single().state)
     }
+
+    @Test fun startsOnGivenPcAndCancelsOnlyOnSwitch() {
+        var cancelled = false; val j = JobsState("pc1")
+        j.startLocal("u1", "送信", { cancelled = true }); j.switchPc("pc1")
+        assertEquals(false, cancelled)
+        j.switchPc("pc2")
+        assertTrue(cancelled); assertEquals("cancelled", j.items.value.single().state)
+    }
 }

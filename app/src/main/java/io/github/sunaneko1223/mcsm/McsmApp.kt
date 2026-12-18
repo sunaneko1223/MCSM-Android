@@ -6,6 +6,7 @@ import io.github.sunaneko1223.mcsm.data.ApiException
 import io.github.sunaneko1223.mcsm.data.Pc
 import io.github.sunaneko1223.mcsm.data.Store
 import io.github.sunaneko1223.mcsm.notify.Notifier
+import io.github.sunaneko1223.mcsm.ui.logic.JobsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +42,8 @@ class Session(val store: Store) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _pc = MutableStateFlow(store.current)
     val pc: StateFlow<Pc?> = _pc
+    /** 作業の帯。送信はアプリと同じ寿命なので、画面(Activity)が作り直されても消えないようここに持つ。 */
+    val jobs = JobsState(store.current?.id)
     var api: Api? = store.current?.let { make(it) }
         private set
 
@@ -74,6 +77,7 @@ class Session(val store: Store) {
         store.upsert(used)
         store.currentId = used.id
         store.lastPcId = used.id
+        jobs.switchPc(used.id) // 前の PC への送信をやめる(画面・通知のどこから替えても)
         _pc.value = used
         api = make(used)
         restartEvents()
@@ -83,6 +87,7 @@ class Session(val store: Store) {
     fun forget(id: String) {
         store.remove(id)
         val next = store.current
+        jobs.switchPc(next?.id)
         _pc.value = next
         api = next?.let { make(it) }
         restartEvents()

@@ -75,8 +75,12 @@ class EventService : Service() {
 
     private suspend fun loopPc(store: Store, pcId: String) {
         var wait = 2000L
+        var stale: String? = null // 401 のときの鍵
         while (currentCoroutineContext().isActive) {
             val pc = store.pcs.firstOrNull { it.id == pcId && it.notify } ?: break
+            // ログインし直すまで待つ。ほかの PC のループが動いていると、このループを抜けたら戻らないため抜けない
+            if (Logic.waitForLogin(stale, pc.token)) { delay(60_000L); continue }
+            stale = null
             val api = Api(pc) { store.mergeFromApi(it) }
             try {
                 api.events().collect {
@@ -84,7 +88,7 @@ class EventService : Service() {
                     Notifier.handle(this, pc, it)
                 }
             } catch (e: ApiException) {
-                if (e.status == 401) break // ログインし直すまで止める
+                if (e.status == 401) { stale = pc.token; wait = 2000L; continue }
             } catch (_: Exception) {
             }
             delay(wait)

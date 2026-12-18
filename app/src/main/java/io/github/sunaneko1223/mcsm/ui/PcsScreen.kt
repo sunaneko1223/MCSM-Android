@@ -25,14 +25,12 @@ import io.github.sunaneko1223.mcsm.data.Pc
 import io.github.sunaneko1223.mcsm.ui.logic.Logic
 import kotlinx.coroutines.launch
 
-/** PC を選んで入る。今の PC と違うときは、送信中の作業をやめてから切り替える。 */
+/** PC を選んで入る。今の PC と違うときは、送信中の作業を Session.select がやめる。 */
 @Composable
 fun rememberPcPicker(): (Pc, () -> Unit) -> Unit {
     val nav = LocalNav.current
-    val jobs = LocalJobs.current
     val session = McsmApp.instance.session
     return { p, done ->
-        jobs.switchPc(p.id)
         session.select(p)
         done()
         // シートと一緒に消えないよう、アプリの scope で確かめる
@@ -47,7 +45,6 @@ fun PcRows(onPick: (Pc) -> Unit, onAdd: () -> Unit) {
     val pc by session.pc.collectAsState()
     var pcs by remember { mutableStateOf(McsmApp.instance.store.pcs) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
-    val jobs = LocalJobs.current
     val nav = LocalNav.current
     ConfirmDialog(confirm) { confirm = null }
     val now = System.currentTimeMillis() / 1000
@@ -68,10 +65,7 @@ fun PcRows(onPick: (Pc) -> Unit, onAdd: () -> Unit) {
                         val wasCurrent = p.id == pc?.id
                         session.forget(p.id)
                         pcs = McsmApp.instance.store.pcs
-                        if (wasCurrent) {
-                            jobs.switchPc(session.pc.value?.id)
-                            nav.replace(Route.PcList) // 使っていた PC を外したら、PC の一覧から選び直す
-                        }
+                        if (wasCurrent) nav.replace(Route.PcList) // 使っていた PC を外したら、PC の一覧から選び直す
                     }
                 }
             }

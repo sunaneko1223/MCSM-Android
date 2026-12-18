@@ -153,6 +153,12 @@ class LogicTest {
         assertEquals(listOf("a"), Logic.notifyKey(listOf(a, b.copy(token = ""))))
     }
 
+    @Test fun eventsWaitAfter401UntilTokenChanges() {
+        assertEquals(false, Logic.waitForLogin(null, "t"))
+        assertEquals(true, Logic.waitForLogin("t", "t"))
+        assertEquals(false, Logic.waitForLogin("t", "t2"))
+    }
+
     @Test fun startsAtLastPc() {
         val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", emptyList()); val b = io.github.sunaneko1223.mcsm.data.Pc("b", "B", emptyList())
         assertEquals("b", Logic.startRoute(listOf(a, b), "b")); assertEquals("pcs", Logic.startRoute(listOf(a, b), "gone"))
