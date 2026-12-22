@@ -254,6 +254,14 @@ object Logic {
 
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
+    /** つないでいる間にオーナーが変わることがあるので、保存してある今の値で決める。 */
+    fun pendingNotifyAllowed(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, pcId: String) =
+        pcs.firstOrNull { it.id == pcId }?.owner == true
+
+    /** 通知に付けた印の確認(時間で中身を推し量れない比べ方)。 */
+    fun tokenMatches(expected: String, got: String?): Boolean =
+        got != null && expected.isNotEmpty() && java.security.MessageDigest.isEqual(expected.toByteArray(), got.toByteArray())
+
     // ---- 保存と競合(Web版 tab_settings.js の saveEdit / showConflict)----
 
     /** 送る本文。wrap は {changes, base}(properties)、そうでなければ変えた項目を平らに並べて base を添える。force は「上書きする」のときだけ。 */

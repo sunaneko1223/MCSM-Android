@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
+import io.github.sunaneko1223.mcsm.notify.Notifier
 import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.bool
 import io.github.sunaneko1223.mcsm.data.dbl
@@ -71,7 +72,7 @@ class Nav(start: Route) {
 }
 
 @Composable
-fun AppRoot(openServer: String?) {
+fun AppRoot(openServer: String?, opened: Notifier.Open? = null) {
     val session = McsmApp.instance.session
     val nav = remember { Nav(Route.Loading) }
     val snack = remember { SnackbarHostState() }
@@ -83,11 +84,20 @@ fun AppRoot(openServer: String?) {
 
     // 起動したとき: 前回の PC に入る(なければ PC の一覧)。ログインの状態は入ってから確かめる
     LaunchedEffect(Unit) {
+        if (opened != null) return@LaunchedEffect // 通知から来たときは下で入る
         val store = session.store
-        val id = Logic.startRoute(store.pcs, store.lastPcId)
+        val id = Logic.startRoute(store.pcs, store.lastPcId ?: store.currentId)
         if (id == "pcs") { nav.replace(Route.PcList); return@LaunchedEffect }
         if (session.pc.value?.id != id) store.pcs.firstOrNull { it.id == id }?.let { session.select(it) }
         checkAuth(nav, openServer, toast)
+    }
+
+    // 開いている間に通知を押したとき。前の画面を外してから PC を切り替える
+    LaunchedEffect(opened) {
+        val o = opened ?: return@LaunchedEffect
+        nav.replace(Route.Loading)
+        session.store.pcs.firstOrNull { it.id == o.pcId }?.let { session.select(it) }
+        checkAuth(nav, o.server, toast)
     }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
