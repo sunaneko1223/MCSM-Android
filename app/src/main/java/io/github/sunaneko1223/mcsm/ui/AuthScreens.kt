@@ -273,10 +273,11 @@ fun SignupScreen(invite: String) {
     var form by remember(invite) { mutableStateOf(false) }
     LaunchedEffect(invite) {
         val api = McsmApp.instance.session.api!!
+        val pcId = McsmApp.instance.session.pc.value?.id ?: return@LaunchedEffect
         try {
             val o = api.auth("GET", "/invite/$invite").obj()
             api.rememberPcId(o.s("pc_id"))
-            McsmApp.instance.session.addUrls(emptyList(), o.s("pc")) // 初めての PC でも IP ではなく PC の名前を出す
+            McsmApp.instance.session.addUrls(pcId, emptyList(), o.s("pc")) // 初めての PC でも IP ではなく PC の名前を出す
             if (o.bool("ok")) info = o else bad = ""
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

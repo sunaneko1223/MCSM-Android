@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.work.CoroutineWorker
@@ -54,7 +55,13 @@ class EventService : Service() {
             .setContentIntent(Notifier.openIntent(this, null))
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, Notifier.SERVICE_ID, n, type)
+        // START_STICKY で裏から作り直されたとき、Android 12 以降は常駐を始められず落ちる。次に画面を開いたときに始め直す
+        val started = runCatching { ServiceCompat.startForeground(this, Notifier.SERVICE_ID, n, type) }
+        if (started.isFailure) {
+            Log.w("EventService", "常駐を始められませんでした", started.exceptionOrNull())
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // つなぐ PC の顔ぶれが変わったときだけつなぎ直す(画面を開くたびに切ると、つなぎ直しの待ち時間が戻ってしまう)
         val k = Logic.notifyKey(McsmApp.instance.store.pcs)
         if (job?.isActive == true && k == key) return START_STICKY

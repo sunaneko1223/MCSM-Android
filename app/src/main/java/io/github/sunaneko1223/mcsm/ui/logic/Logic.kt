@@ -369,6 +369,9 @@ object Logic {
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
 
+    /** PC に聞いた答えを使ってよいか。聞いている間に別の PC に替わっていたら(または忘れたら)使わない。 */
+    fun isSamePc(startPcId: String?, nowPcId: String?): Boolean = startPcId != null && startPcId == nowPcId
+
     /** 起動して最初に出す所。"pcs"(PC の一覧)か、前回の PC の id。 */
     fun startRoute(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, lastPcId: String?): String =
         pcs.firstOrNull { it.id == lastPcId }?.id ?: "pcs"

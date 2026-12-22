@@ -239,4 +239,11 @@ class LogicTest {
         assertEquals(false, Logic.pendingNotifyAllowed(listOf(a.copy(owner = false)), "a"))
         assertEquals(false, Logic.pendingNotifyAllowed(listOf(a), "gone"))
     }
+
+    @Test fun authResultOnlyForSamePc() {
+        assertTrue(Logic.isSamePc("a", "a"))
+        assertFalse(Logic.isSamePc("a", "b")) // 確かめている間に別の PC に替わった
+        assertFalse(Logic.isSamePc("a", null)) // PC を忘れた
+        assertFalse(Logic.isSamePc(null, null)) // 始めから PC がない
+    }
 }

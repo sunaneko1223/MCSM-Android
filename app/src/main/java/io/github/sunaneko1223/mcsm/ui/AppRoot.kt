@@ -178,20 +178,24 @@ val LocalNav = androidx.compose.runtime.staticCompositionLocalOf<Nav> { error("n
 suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> Unit)? = null) {
     val session = McsmApp.instance.session
     val api = session.api ?: run { nav.replace(Route.AddPc); return }
+    val pcId = session.pc.value?.id ?: run { nav.replace(Route.AddPc); return }
+    // 聞いている間に通知や一覧から別の PC に替わったら、古い答えで今の PC や画面を書き換えない
+    val stale = { !Logic.isSamePc(pcId, session.pc.value?.id) }
     val enter = {
         nav.replace(Route.List)
         if (openServer != null) nav.go(Route.Server(openServer))
     }
     try {
         val st = api.auth("GET", "/status").obj()
+        if (stale()) return
         api.rememberPcId(st.s("pc_id")) // 招待を使わずにつないだ PC でも、次のログインから端末の印を送る
-        session.addUrls(emptyList(), st.s("pc")) // ログイン・許可待ちの画面でも IP ではなく PC の名前を出す
+        session.addUrls(pcId, emptyList(), st.s("pc")) // ログイン・許可待ちの画面でも IP ではなく PC の名前を出す
         when (st.s("state")) {
             "ok" -> {
                 val acc = st["account"].obj()
-                session.saveAccount(acc.s("name"), acc.s("role"), acc.bool("owner"))
+                session.saveAccount(pcId, acc.s("name"), acc.s("role"), acc.bool("owner"))
                 // PC につなげるアドレス(家の中・外)を覚える。今つながっているものは先頭のまま
-                session.addUrls(st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
+                session.addUrls(pcId, st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
                 if ((st.int("api") ?: 0) < 1) toast?.invoke("PC の MCSM が古いようです。PC の MCSM を更新してください")
                 session.restartEvents()
                 enter()
@@ -200,10 +204,12 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
             else -> nav.replace(Route.Login())
         }
     } catch (e: ApiException) {
+        if (stale()) return
         if (e.code == "banned") nav.replace(Route.Banned) else nav.replace(Route.Login(e.message ?: ""))
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: java.io.IOException) {
+        if (stale()) return
         if (session.pc.value?.token.isNullOrEmpty()) {
             nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか確かめてください。(${e.javaClass.simpleName}: ${e.message ?: ""})"))
         } else {
@@ -211,6 +217,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
             enter()
         }
     } catch (e: Exception) {
+        if (stale()) return
         nav.replace(Route.Login("うまくいきませんでした(${e.javaClass.simpleName}: ${e.message ?: ""})"))
     }
 }
