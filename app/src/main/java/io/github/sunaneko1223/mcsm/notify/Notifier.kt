@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,11 +26,13 @@ import io.github.sunaneko1223.mcsm.data.o
 import io.github.sunaneko1223.mcsm.data.prim
 import io.github.sunaneko1223.mcsm.data.s
 import kotlinx.serialization.json.JsonObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object Notifier {
     const val EXTRA_SERVER = "server"
     const val EXTRA_PC = "pc"
+    const val EXTRA_TOKEN = "token"
     const val CH_SERVER = "server"
     const val CH_PLAYERS = "players"
     const val CH_ADMIN = "admin"
@@ -62,17 +65,29 @@ object Notifier {
         }
         val svc = Intent(c, EventService::class.java)
         if (mode == NotifyMode.LIVE) {
+            // Android 12 以降は裏から始めると断られる。次にアプリを開いたとき(onStart)にまた始める
             runCatching { ContextCompat.startForegroundService(c, svc) }
+                .onFailure { Log.w("Notifier", "常駐の通知を始められませんでした", it) }
         } else {
             c.stopService(svc)
         }
     }
 
     fun openIntent(c: Context, server: String?, pcId: String? = null): PendingIntent {
-        val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        i.putExtra(EXTRA_TOKEN, McsmApp.instance.store.openToken())
         if (server != null) i.putExtra(EXTRA_SERVER, server)
         if (pcId != null) i.putExtra(EXTRA_PC, pcId)
         return PendingIntent.getActivity(c, ((pcId ?: "") + "/" + (server ?: "")).hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /** 通知から開くときの行き先。押すたびに別のものになるよう、data class にしない。 */
+    class Open(val pcId: String?, val server: String?)
+
+    /** 印の合わない Intent(外のアプリからなど)の行き先は使わない。 */
+    fun readOpen(i: Intent?): Open? {
+        if (i == null || !Logic.tokenMatches(McsmApp.instance.store.openToken(), i.getStringExtra(EXTRA_TOKEN))) return null
+        return Open(i.getStringExtra(EXTRA_PC), i.getStringExtra(EXTRA_SERVER))
     }
 
     /** 登録した PC が 2 台以上のときだけ、見出しの頭に PC の名前を付ける。 */
@@ -96,7 +111,7 @@ object Notifier {
     }
 
     // ---- お知らせ → 通知(常駐で受けたもの)----
-    private val online = mutableMapOf<String, Set<String>>()
+    private val online = ConcurrentHashMap<String, Set<String>>() // PC ごとのループが別のスレッドから書く
 
     fun handle(c: Context, pc: Pc, e: JsonObject) {
         val pcId = pc.id
@@ -111,7 +126,7 @@ object Notifier {
                 online[key] = now
                 if (before != null && st.players) playersChanged(c, server, before, now, pcId)
             }
-            "web_pending" -> if (st.admin && Logic.pendingNotifyAllowed(pc)) {
+            "web_pending" -> if (st.admin && Logic.pendingNotifyAllowed(McsmApp.instance.store.pcs, pcId)) {
                 val p = e.o("pending")
                 val what = if (p.s("kind") == "account") "新しいアカウント" else "新しい端末"
                 post(c, CH_ADMIN, "$what: ${p.s("name")}", "確認コード ${p.s("code").chunked(3).joinToString(" ")} ・ ${p.s("label")}。PC の MCSM か、アプリの「API & Remote」で許可できます。", pcId = pcId)
@@ -121,7 +136,7 @@ object Notifier {
                 "done" -> post(c, CH_SERVER, "「$server」を ${e.s("latest")} にアップデートしました", e.s("message").ifEmpty { "参加できます。" }, server, pcId)
                 "failed" -> post(c, CH_SERVER, "「$server」をアップデートできませんでした", e.s("message"), server, pcId)
             }
-            "ai_confirm" -> if (st.admin && Logic.pendingNotifyAllowed(pc)) post(c, CH_ADMIN, "AIの操作の確認(${e.s("client").ifEmpty { "AI" }})", "${e.s("title")}\n${e.s("text")}\nPC の MCSM で はい/いいえ を選んでください。", pcId = pcId)
+            "ai_confirm" -> if (st.admin && Logic.pendingNotifyAllowed(McsmApp.instance.store.pcs, pcId)) post(c, CH_ADMIN, "AIの操作の確認(${e.s("client").ifEmpty { "AI" }})", "${e.s("title")}\n${e.s("text")}\nPC の MCSM で はい/いいえ を選んでください。", pcId = pcId)
         }
     }
 

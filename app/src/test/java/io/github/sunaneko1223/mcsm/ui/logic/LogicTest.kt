@@ -218,4 +218,32 @@ class LogicTest {
         assertEquals("Bedrock", Logic.kindLabel("bds"))
         assertEquals("unknown", Logic.kindLabel("unknown"))
     }
+
+    @Test fun startRouteFallsBackToCurrentPcRightAfterUpdate() {
+        val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", emptyList())
+        val b = io.github.sunaneko1223.mcsm.data.Pc("b", "B", emptyList())
+        val lastPcId: String? = null // 更新したての人にはまだない
+        assertEquals("b", Logic.startRoute(listOf(a, b), lastPcId ?: "b"))
+    }
+
+    @Test fun openTokenMustMatch() {
+        assertEquals(true, Logic.tokenMatches("abc", "abc"))
+        assertEquals(false, Logic.tokenMatches("abc", "abd"))
+        assertEquals(false, Logic.tokenMatches("abc", null))
+        assertEquals(false, Logic.tokenMatches("", ""))
+    }
+
+    @Test fun pendingNotifyUsesCurrentOwnerFromStoredPcs() {
+        val a = io.github.sunaneko1223.mcsm.data.Pc("a", "A", emptyList(), owner = true)
+        assertEquals(true, Logic.pendingNotifyAllowed(listOf(a), "a"))
+        assertEquals(false, Logic.pendingNotifyAllowed(listOf(a.copy(owner = false)), "a"))
+        assertEquals(false, Logic.pendingNotifyAllowed(listOf(a), "gone"))
+    }
+
+    @Test fun authResultOnlyForSamePc() {
+        assertTrue(Logic.isSamePc("a", "a"))
+        assertFalse(Logic.isSamePc("a", "b")) // 確かめている間に別の PC に替わった
+        assertFalse(Logic.isSamePc("a", null)) // PC を忘れた
+        assertFalse(Logic.isSamePc(null, null)) // 始めから PC がない
+    }
 }

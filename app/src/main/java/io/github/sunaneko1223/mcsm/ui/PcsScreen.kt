@@ -31,6 +31,7 @@ fun rememberPcPicker(): (Pc, () -> Unit) -> Unit {
     val nav = LocalNav.current
     val session = McsmApp.instance.session
     return { p, done ->
+        nav.replace(Route.Loading) // 前の画面を新しい PC で読みにいかないように
         session.select(p)
         done()
         // シートと一緒に消えないよう、アプリの scope で確かめる

@@ -254,6 +254,14 @@ object Logic {
 
     fun pendingNotifyAllowed(pc: io.github.sunaneko1223.mcsm.data.Pc) = pc.owner
 
+    /** つないでいる間にオーナーが変わることがあるので、保存してある今の値で決める。 */
+    fun pendingNotifyAllowed(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, pcId: String) =
+        pcs.firstOrNull { it.id == pcId }?.owner == true
+
+    /** 通知に付けた印の確認(時間で中身を推し量れない比べ方)。 */
+    fun tokenMatches(expected: String, got: String?): Boolean =
+        got != null && expected.isNotEmpty() && java.security.MessageDigest.isEqual(expected.toByteArray(), got.toByteArray())
+
     // ---- 保存と競合(Web版 tab_settings.js の saveEdit / showConflict)----
 
     /** 送る本文。wrap は {changes, base}(properties)、そうでなければ変えた項目を平らに並べて base を添える。force は「上書きする」のときだけ。 */
@@ -360,6 +368,9 @@ object Logic {
     fun worldFileName(file: String) = file.replace(Regex("(?i)\\.(zip|mcworld)$"), "").replace(Regex("[\\\\/:*?\"<>|]"), "_")
 
     fun serverPath(name: String, rest: String = ""): String = "/servers/" + enc(name) + rest
+
+    /** PC に聞いた答えを使ってよいか。聞いている間に別の PC に替わっていたら(または忘れたら)使わない。 */
+    fun isSamePc(startPcId: String?, nowPcId: String?): Boolean = startPcId != null && startPcId == nowPcId
 
     /** 起動して最初に出す所。"pcs"(PC の一覧)か、前回の PC の id。 */
     fun startRoute(pcs: List<io.github.sunaneko1223.mcsm.data.Pc>, lastPcId: String?): String =

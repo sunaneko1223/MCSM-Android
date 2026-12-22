@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import io.github.sunaneko1223.mcsm.McsmApp
 import io.github.sunaneko1223.mcsm.data.ApiException
+import io.github.sunaneko1223.mcsm.notify.Notifier
 import io.github.sunaneko1223.mcsm.data.arr
 import io.github.sunaneko1223.mcsm.data.bool
 import io.github.sunaneko1223.mcsm.data.dbl
@@ -71,7 +72,7 @@ class Nav(start: Route) {
 }
 
 @Composable
-fun AppRoot(openServer: String?) {
+fun AppRoot(openServer: String?, opened: Notifier.Open? = null) {
     val session = McsmApp.instance.session
     val nav = remember { Nav(Route.Loading) }
     val snack = remember { SnackbarHostState() }
@@ -83,11 +84,20 @@ fun AppRoot(openServer: String?) {
 
     // 起動したとき: 前回の PC に入る(なければ PC の一覧)。ログインの状態は入ってから確かめる
     LaunchedEffect(Unit) {
+        if (opened != null) return@LaunchedEffect // 通知から来たときは下で入る
         val store = session.store
-        val id = Logic.startRoute(store.pcs, store.lastPcId)
+        val id = Logic.startRoute(store.pcs, store.lastPcId ?: store.currentId)
         if (id == "pcs") { nav.replace(Route.PcList); return@LaunchedEffect }
         if (session.pc.value?.id != id) store.pcs.firstOrNull { it.id == id }?.let { session.select(it) }
         checkAuth(nav, openServer, toast)
+    }
+
+    // 開いている間に通知を押したとき。前の画面を外してから PC を切り替える
+    LaunchedEffect(opened) {
+        val o = opened ?: return@LaunchedEffect
+        nav.replace(Route.Loading)
+        session.store.pcs.firstOrNull { it.id == o.pcId }?.let { session.select(it) }
+        checkAuth(nav, o.server, toast)
     }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
@@ -168,20 +178,24 @@ val LocalNav = androidx.compose.runtime.staticCompositionLocalOf<Nav> { error("n
 suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> Unit)? = null) {
     val session = McsmApp.instance.session
     val api = session.api ?: run { nav.replace(Route.AddPc); return }
+    val pcId = session.pc.value?.id ?: run { nav.replace(Route.AddPc); return }
+    // 聞いている間に通知や一覧から別の PC に替わったら、古い答えで今の PC や画面を書き換えない
+    val stale = { !Logic.isSamePc(pcId, session.pc.value?.id) }
     val enter = {
         nav.replace(Route.List)
         if (openServer != null) nav.go(Route.Server(openServer))
     }
     try {
         val st = api.auth("GET", "/status").obj()
+        if (stale()) return
         api.rememberPcId(st.s("pc_id")) // 招待を使わずにつないだ PC でも、次のログインから端末の印を送る
-        session.addUrls(emptyList(), st.s("pc")) // ログイン・許可待ちの画面でも IP ではなく PC の名前を出す
+        session.addUrls(pcId, emptyList(), st.s("pc")) // ログイン・許可待ちの画面でも IP ではなく PC の名前を出す
         when (st.s("state")) {
             "ok" -> {
                 val acc = st["account"].obj()
-                session.saveAccount(acc.s("name"), acc.s("role"), acc.bool("owner"))
+                session.saveAccount(pcId, acc.s("name"), acc.s("role"), acc.bool("owner"))
                 // PC につなげるアドレス(家の中・外)を覚える。今つながっているものは先頭のまま
-                session.addUrls(st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
+                session.addUrls(pcId, st["addresses"].arr().mapNotNull { it.prim()?.content }, st.s("pc"))
                 if ((st.int("api") ?: 0) < 1) toast?.invoke("PC の MCSM が古いようです。PC の MCSM を更新してください")
                 session.restartEvents()
                 enter()
@@ -190,10 +204,12 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
             else -> nav.replace(Route.Login())
         }
     } catch (e: ApiException) {
+        if (stale()) return
         if (e.code == "banned") nav.replace(Route.Banned) else nav.replace(Route.Login(e.message ?: ""))
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: java.io.IOException) {
+        if (stale()) return
         if (session.pc.value?.token.isNullOrEmpty()) {
             nav.replace(Route.Login("PC につながりません。PC の MCSM が動いているか確かめてください。(${e.javaClass.simpleName}: ${e.message ?: ""})"))
         } else {
@@ -201,6 +217,7 @@ suspend fun checkAuth(nav: Nav, openServer: String? = null, toast: ((String) -> 
             enter()
         }
     } catch (e: Exception) {
+        if (stale()) return
         nav.replace(Route.Login("うまくいきませんでした(${e.javaClass.simpleName}: ${e.message ?: ""})"))
     }
 }

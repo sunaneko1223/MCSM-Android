@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.security.SecureRandom
 
 /** つなぐ PC(1台ぶん)。urls は試す順(最後につながったものが先頭)。token は端末の鍵(PC で許可されたもの)。 */
 @Serializable
@@ -57,25 +58,36 @@ class Store(context: Context) {
 
     val current: Pc? get() = pcs.firstOrNull { it.id == currentId } ?: pcs.firstOrNull()
 
+    @Synchronized
     fun upsert(pc: Pc) {
         pcs = pcs.filter { it.id != pc.id } + pc
     }
 
+    @Synchronized
     fun remove(id: String) {
         pcs = pcs.filter { it.id != id }
         if (currentId == id) currentId = pcs.firstOrNull()?.id
     }
 
+    @Synchronized
     fun update(id: String, f: (Pc) -> Pc) {
         pcs = pcs.map { if (it.id == id) f(it) else it }
     }
 
     /** Api からの変更を、今保存されている PC に重ねて保存する。重ねた結果を返す(PC が消えていたら null)。 */
+    @Synchronized
     fun mergeFromApi(changed: Pc): Pc? {
         val m = Logic.mergeApiChange(pcs.firstOrNull { it.id == changed.id }, changed) ?: return null
         update(m.id) { m }
         return m
     }
+
+    /** 通知の Intent に付ける印。この端末の中で一度だけ作る。 */
+    @Synchronized
+    fun openToken(): String = sp.getString("open_token", null) ?: ByteArray(32)
+        .also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+        .also { sp.edit().putString("open_token", it).apply() }
 
     var notify: NotifySettings
         get() = sp.getString("notify", null)?.let { runCatching { json.decodeFromString<NotifySettings>(it) }.getOrNull() } ?: NotifySettings()
@@ -95,6 +107,7 @@ class Store(context: Context) {
     fun snapshotOf(pcId: String): String =
         runCatching { json.parseToJsonElement(sp.getString("snapshots", "") ?: "").jsonObject[pcId]?.jsonPrimitive?.content }.getOrNull() ?: ""
 
+    @Synchronized
     fun setSnapshot(pcId: String, v: String) {
         val all = runCatching { json.parseToJsonElement(sp.getString("snapshots", "") ?: "").jsonObject }.getOrNull() ?: JsonObject(emptyMap())
         sp.edit().putString("snapshots", JsonObject(all + (pcId to JsonPrimitive(v))).toString()).apply()
