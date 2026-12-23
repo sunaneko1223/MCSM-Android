@@ -3,6 +3,11 @@ package io.github.sunaneko1223.mcsm.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -15,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.sunaneko1223.mcsm.BuildConfig
 import io.github.sunaneko1223.mcsm.McsmApp
+import io.github.sunaneko1223.mcsm.R
 import io.github.sunaneko1223.mcsm.data.NotifyMode
 import io.github.sunaneko1223.mcsm.data.NotifySettings
 import io.github.sunaneko1223.mcsm.notify.Notifier
@@ -39,6 +45,7 @@ fun AppSettingsScreen() {
     var n by remember { mutableStateOf(app.store.notify) }
     var pcs by remember(cur) { mutableStateOf(app.store.pcs) }
     var update by remember { mutableStateOf("バージョン ${BuildConfig.VERSION_NAME}") }
+    var licenses by remember { mutableStateOf(false) }
     fun save(x: NotifySettings) {
         n = x
         app.store.notify = x
@@ -90,7 +97,23 @@ fun AppSettingsScreen() {
             PcRows(onPick = { pick(it) {}; pcs = app.store.pcs }, onAdd = { nav.go(Route.AddPc) })
             Card {
                 SetRow("アプリについて", "MCSM Android ${BuildConfig.VERSION_NAME} ・ MIT License")
+                Divider()
+                SetRow("使っている部品のライセンス", onClick = { licenses = true }) { Muted("›", size = 18) }
             }
         }
     }
+    if (licenses) LicensesDialog { licenses = false }
+}
+
+@Composable
+private fun LicensesDialog(onClose: () -> Unit) {
+    val res = LocalContext.current.resources
+    val text = remember { res.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() } }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("使っている部品のライセンス") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Muted(text) } },
+        confirmButton = { TextButton(onClose) { Text("閉じる", color = C.accent) } },
+        containerColor = C.card,
+    )
 }

@@ -11,3 +11,7 @@ PC の [MCSM](https://github.com/sunaneko1223/MCSM) をスマホから操作す�
 新しいバージョンは、アプリの「アプリ設定 › アプリの更新」から入れられます。
 
 インターネット越しにつなぐときは、https のアドレスを使ってください。家の中の PC と Tailscale なら http でもつながります。
+
+## ライセンス
+
+MIT License です(`LICENSE` を見てください)。使っている部品のライセンスは、アプリの「アプリ設定」から見られます。Minecraft は Mojang Studios / Microsoft の商標で、MCSM は公式のものではありません。
